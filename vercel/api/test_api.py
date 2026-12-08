@@ -333,6 +333,18 @@ assert after["busy"] is False and browser().get("/api/usage").status_code == 401
 with patch.dict(store.LIMITS, {"model_call": [(False, 20, store.MINUTE, "x"), (False, 1, store.DAY, "x")]}):
     assert reader.get("/api/usage").json()["busy"] is True
 
+# --- Searching inside messages ---
+finder = sign_up("finder")
+send(finder, "How do I bleed hydraulic brakes?", FakeGroq([word_chunk("Open the 100% sealed valve slowly")]))
+found = finder.get("/api/search", params={"q": "SEALED valve"}).json()
+assert len(found) == 1 and found[0]["mode"] == "general" and "sealed valve" in found[0]["snippet"], found
+assert finder.get("/api/search", params={"q": "bleed hydraulic"}).json()[0]["title"].startswith("How do I")
+assert finder.get("/api/search", params={"q": "100%"}).json(), "% is searched for, not treated as a wildcard"
+assert finder.get("/api/search", params={"q": "1_0"}).json() == []
+assert finder.get("/api/search", params={"q": "a"}).json() == []
+assert bob.get("/api/search", params={"q": "sealed valve"}).json() == [], "only your own chats"
+assert browser().get("/api/search", params={"q": "valve"}).status_code == 401
+
 # --- Tool calling ---
 web_hits = [
     {"title": "Result [title]", "href": "https://example.com/page", "body": "A useful fact"},

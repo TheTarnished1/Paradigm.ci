@@ -102,6 +102,8 @@ export async function uploadDocuments(files: File[]): Promise<{ documents: strin
 export type Allowance = { left: number; of: number };
 export type Usage = { messages: Allowance; research: Allowance; uploads: Allowance; busy: boolean };
 
+export type SearchResult = { id: string; title: string; mode: Mode; snippet: string };
+
 /** Sends a message and calls onEvent for each piece of the reply as it arrives. */
 export async function sendChat(
   body: ChatRequest,

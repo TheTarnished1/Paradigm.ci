@@ -499,6 +499,35 @@ def list_conversations(user_id, mode, limit=50):
     return [dict(row) for row in rows]
 
 
+# ponytail: a plain substring scan of one user's messages. Add a trigram index if histories get large.
+def search_messages(user_id, query, limit=20):
+    """The user's chats whose title or messages contain the query, newest first, one result per chat."""
+    query = query.strip()[:100]
+    if len(query) < 2:
+        return []
+    hit = messages.c.content.icontains(query, autoescape=True) & (messages.c.error == 0)
+    chats = (
+        select(conversations.c.id, conversations.c.title, conversations.c.mode, func.min(messages.c.id).filter(hit).label("hit"))
+        .select_from(conversations.outerjoin(messages, messages.c.conversation_id == conversations.c.id))
+        .where(conversations.c.user_id == user_id)
+        .group_by(conversations.c.id)
+        .having(func.bool_or(hit) | conversations.c.title.icontains(query, autoescape=True))
+        .order_by(conversations.c.updated.desc())
+        .limit(limit)
+    )
+    results = []
+    with engine().connect() as db:
+        for chat in db.execute(chats).mappings().all():
+            snippet = ""
+            if chat["hit"] is not None:
+                text = db.execute(select(messages.c.content).where(messages.c.id == chat["hit"])).scalar_one()
+                text = " ".join(text.split())
+                start = max(0, text.lower().find(" ".join(query.lower().split())) - 40)
+                snippet = ("…" if start else "") + text[start : start + 120] + ("…" if len(text) > start + 120 else "")
+            results.append({"id": chat["id"], "title": chat["title"], "mode": chat["mode"], "snippet": snippet})
+    return results
+
+
 def update_conversation(user_id, conversation_id, title=None, pinned=None):
     """Renames or pins a chat the user owns. Returns False if it isn't theirs."""
     if not conversation_exists(user_id, conversation_id):
