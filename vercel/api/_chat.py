@@ -98,7 +98,7 @@ def search_web(query):
     return "\n".join(lines)[:MAX_RESULT_CHARS] or "No results found.", sources
 
 
-def system_prompt(mode, identity, documents, memories=(), research=False, web=True, documents_only=False):
+def system_prompt(mode, identity, documents, memories=(), research=False, web=True, documents_only=False, followups=True):
     today = datetime.now(timezone.utc).strftime("%B %d, %Y")
     if mode == "assistant":
         name = identity.get("ci_name") or "Paradigm"
@@ -136,7 +136,8 @@ When documents are provided, answer from them. If they don't cover the question,
         parts.append(f"Documents:\n{documents or 'None provided.'}")
     if research:
         parts.append(RESEARCH_RULE)
-    parts.append(FOLLOWUP_RULE)
+    if followups:
+        parts.append(FOLLOWUP_RULE)
     return "\n\n".join(parts)
 
 
