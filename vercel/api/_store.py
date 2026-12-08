@@ -38,6 +38,12 @@ SESSION_SECONDS = 30 * 24 * 60 * 60
 MIN_PASSWORD_LENGTH = 8
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,30}")
 MAX_CHUNKS_PER_USER = 2000
+OVERVIEW_CHUNKS = 5
+# A request made only of these words, with at least one of the first set, is about the documents as a whole
+OVERVIEW_SUBJECTS = set("document documents file files overview pdf pdfs summarise summarize summary".split())
+OVERVIEW_FILLER = set(
+    "a all an and are about can do for give in is it me my of please s say sum tell the these this up uploaded what you".split()
+)
 MAX_MEMORIES = 50
 MAX_MEMORY_CHARS = 300
 MINUTE = 60
@@ -82,6 +88,8 @@ LIMITS = {
     "research": [(True, 5, DAY, "You've used today's 5 deep research runs. Try again tomorrow.")],
     "share": [(True, 20, DAY, "You've shared 20 chats today. Try again tomorrow.")],
     "upload": [(True, 5, DAY, "You've reached today's limit of 5 document uploads. Try again tomorrow.")],
+    # Counts failed uploads too, so reading broken files over and over has a limit
+    "upload_try": [(True, 20, DAY, "Too many upload attempts today. Try again tomorrow.")],
     "recovery": [(False, 30, 60 * MINUTE, "Too many password resets right now. Try again in an hour.")],
     "signup": [(False, 20, 60 * MINUTE, "Too many new accounts right now. Try again in an hour.")],
 }
@@ -354,6 +362,25 @@ def _message_rules(plan):
     ]
 
 
+def usage_left(user_id, plan):
+    """How much of today's allowance is left, for showing before anyone hits a limit."""
+    limits = {
+        "messages": ("message", PLANS[plan]["messages_per_day"]),
+        "research": ("research", LIMITS["research"][0][1]),
+        "uploads": ("upload", LIMITS["upload"][0][1]),
+    }
+    shared = LIMITS["model_call"][1][1]  # everyone's model calls per day
+    since = time.time() - DAY
+    count = select(func.count()).select_from(usage).where(usage.c.at > since)
+    with engine().connect() as db:
+        left = {
+            name: {"left": max(0, most - db.execute(count.where(usage.c.kind == kind, usage.c.user_id == user_id)).scalar()), "of": most}
+            for name, (kind, most) in limits.items()
+        }
+        left["busy"] = shared - db.execute(count.where(usage.c.kind == "model_call")).scalar() <= shared // 5
+    return left
+
+
 def limit_message(kind, user_id=None, plan=None):
     """Returns what to tell the user if this action is over a limit, otherwise None."""
     now = time.time()
@@ -401,11 +428,17 @@ def replace_documents(user_id, names, chunks):
 
 
 def search_documents(user_id, query, limit=3):
-    """Returns (text, sources) for the chunks that best match the query's words. Sources are {"label"}."""
+    """Returns (text, sources) for the chunks that best match the query's words. Sources are {"label"}.
+
+    A request about the documents as a whole, like "summarize my documents", returns the start of each one.
+    """
     # Any word can match, because people ask in sentences that don't appear word for word in documents
     words = re.findall(r"\w+", query)[:30]
     if not words:
         return "", []
+    asked = {word.lower() for word in words}
+    if asked & OVERVIEW_SUBJECTS and asked <= OVERVIEW_SUBJECTS | OVERVIEW_FILLER:
+        return _document_openings(user_id)
     terms = " OR ".join(words)
     tsquery = func.websearch_to_tsquery(literal_column("'english'"), terms)
     with engine().connect() as db:
@@ -415,6 +448,26 @@ def search_documents(user_id, query, limit=3):
             .order_by(func.ts_rank(doc_chunks.c.search, tsquery).desc())
             .limit(limit)
         ).all()
+    return _passages(rows)
+
+
+def _document_openings(user_id):
+    """The first chunks of every document, sharing OVERVIEW_CHUNKS between them."""
+    each = max(1, OVERVIEW_CHUNKS // max(1, len(load_setup(user_id)[1])))
+    position = func.row_number().over(partition_by=doc_chunks.c.source, order_by=doc_chunks.c.id)
+    ranked = (
+        select(doc_chunks.c.id, doc_chunks.c.source, doc_chunks.c.page, doc_chunks.c.content, position.label("position"))
+        .where(doc_chunks.c.user_id == user_id)
+        .subquery()
+    )
+    with engine().connect() as db:
+        rows = db.execute(
+            select(ranked.c.source, ranked.c.page, ranked.c.content).where(ranked.c.position <= each).order_by(ranked.c.id)
+        ).all()
+    return _passages(rows)
+
+
+def _passages(rows):
     sources = []
     for source, page, _ in rows:
         label = {"label": f"{source} (page {page})"}

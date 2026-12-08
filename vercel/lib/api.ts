@@ -44,6 +44,9 @@ export type ChatRequest = {
   /** Editing or regenerating keeps this many saved messages and replaces the rest */
   keep?: number;
   research?: boolean;
+  web?: boolean;
+  memory?: boolean;
+  documents_only?: boolean;
   /** Writes a new version of the last reply, keeping the old one */
   regenerate?: boolean;
   temporary?: boolean;
@@ -96,11 +99,15 @@ export async function uploadDocuments(files: File[]): Promise<{ documents: strin
   return response.json();
 }
 
+export type Allowance = { left: number; of: number };
+export type Usage = { messages: Allowance; research: Allowance; uploads: Allowance; busy: boolean };
+
 /** Sends a message and calls onEvent for each piece of the reply as it arrives. */
 export async function sendChat(
   body: ChatRequest,
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
+  onStart?: () => void,
 ) {
   let response: Response;
   try {
@@ -115,10 +122,12 @@ export async function sendChat(
     throw new ApiError(0, "Couldn't reach Paradigm. Check your connection and try again.");
   }
   if (!response.ok || !response.body) throw await failure(response);
+  onStart?.();
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let finished = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -126,10 +135,16 @@ export async function sendChat(
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      for (const line of lines) if (line.trim()) onEvent(JSON.parse(line));
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event: ChatEvent = JSON.parse(line);
+        if (event.type === "done" || event.type === "error") finished = true;
+        onEvent(event);
+      }
     }
   } catch (error) {
     // Stopping a reply cancels the stream on purpose
-    if (!signal?.aborted) throw error;
+    if (!signal?.aborted && !finished) throw new ApiError(0, "The connection dropped before the reply finished.");
   }
+  if (!finished && !signal?.aborted) throw new ApiError(0, "The reply was cut off before it finished. Try again.");
 }

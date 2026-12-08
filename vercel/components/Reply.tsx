@@ -47,14 +47,24 @@ export function SpeakButton({ text }: { text: string }) {
   const [supported, setSupported] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   useEffect(() => setSupported("speechSynthesis" in window), []);
-  useEffect(() => () => { if (speaking) speechSynthesis.cancel(); }, [speaking]);
+  // Set only while this button's own speech is playing, so it never cancels another reply's
+  const own = useRef<SpeechSynthesisUtterance | null>(null);
+  useEffect(() => () => { if (own.current) speechSynthesis.cancel(); }, []);
   if (!supported) return null;
 
   function toggle() {
     speechSynthesis.cancel();
-    if (speaking) return setSpeaking(false);
+    if (speaking) {
+      own.current = null;
+      return setSpeaking(false);
+    }
     const utterance = new SpeechSynthesisUtterance(spoken(text));
-    utterance.onend = utterance.onerror = () => setSpeaking(false);
+    utterance.onend = utterance.onerror = () => {
+      if (own.current !== utterance) return;
+      own.current = null;
+      setSpeaking(false);
+    };
+    own.current = utterance;
     speechSynthesis.speak(utterance);
     setSpeaking(true);
   }
