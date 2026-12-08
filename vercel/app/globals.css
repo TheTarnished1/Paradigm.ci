@@ -11,8 +11,8 @@
   --glass: rgb(250 246 236 / 58%);
   --glass-strong: rgb(250 246 236 / 82%);
   --glass-edge: rgb(255 255 255 / 65%);
-  --glow-1: rgb(201 42 16 / 15%);
-  --glow-2: rgb(214 158 46 / 20%);
+  --glow-1: rgb(201 42 16 / 26%);
+  --glow-2: rgb(214 158 46 / 34%);
   --shadow: 0 10px 30px rgb(60 40 20 / 10%);
   --shadow-soft: 0 1px 2px rgb(60 40 20 / 8%);
   --error: #A3200A;
@@ -36,8 +36,8 @@
     --glass: rgb(38 34 29 / 55%);
     --glass-strong: rgb(38 34 29 / 88%);
     --glass-edge: rgb(255 255 255 / 9%);
-    --glow-1: rgb(255 107 74 / 13%);
-    --glow-2: rgb(214 158 46 / 9%);
+    --glow-1: rgb(255 107 74 / 22%);
+    --glow-2: rgb(214 158 46 / 16%);
     --shadow: 0 10px 30px rgb(0 0 0 / 40%);
     --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%);
     --error: #FF9A85;
@@ -48,15 +48,34 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  background:
-    radial-gradient(55vmax 55vmax at 92% -8%, var(--glow-1), transparent 62%),
-    radial-gradient(50vmax 50vmax at -6% 104%, var(--glow-2), transparent 62%),
-    var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
   color: var(--text);
   font: 400 1rem/1.6 var(--body);
   -webkit-font-smoothing: antialiased;
 }
+/* Two soft glows that drift slowly behind everything. Moving them with transform keeps it light on the device. */
+body::before, body::after {
+  animation: drift-1 13s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, var(--glow-1), transparent);
+  content: "";
+  height: 110vmax;
+  pointer-events: none;
+  position: fixed;
+  right: -45vmax;
+  top: -60vmax;
+  width: 110vmax;
+  z-index: -1;
+}
+body::after {
+  animation: drift-2 17s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, var(--glow-2), transparent);
+  bottom: -55vmax;
+  left: -55vmax;
+  right: auto;
+  top: auto;
+}
+@keyframes drift-1 { 50% { transform: translate(-35vw, 22vh) scale(1.2); } to { transform: translate(-12vw, 45vh) scale(0.9); } }
+@keyframes drift-2 { 50% { transform: translate(30vw, -26vh) scale(0.9); } to { transform: translate(48vw, -8vh) scale(1.2); } }
 button, input, textarea, select { color: inherit; font: inherit; }
 button { background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; opacity: 0.5; }
@@ -198,9 +217,59 @@ input[type="file"]::file-selector-button:hover { background: var(--text); color:
 }
 .center-screen.narrow .headline { width: 100%; }
 
-/* Login */
-.auth { margin: auto; max-width: 460px; padding: 7vh 1rem 2rem; animation: rise 400ms var(--ease) both; }
+/* Login: brand and product on the left, form on the right; stacks brand, form, product on small screens */
+.auth {
+  align-content: start;
+  animation: rise 400ms var(--ease) both;
+  display: grid;
+  gap: 2rem 5rem;
+  grid-template-areas: "brand panel" "about panel";
+  grid-template-columns: minmax(0, 1fr) minmax(0, 25rem);
+  grid-template-rows: auto 1fr;
+  margin: auto;
+  max-width: 68rem;
+  min-height: 100dvh;
+  padding: 11vh 2rem 2rem;
+}
+.auth-brand { grid-area: brand; }
+.auth-brand .headline { margin-bottom: 1rem; }
+.auth-brand .tagline { margin: 0; }
+.auth-about { grid-area: about; max-width: 34rem; }
+.auth-panel { grid-area: panel; }
+.auth-points { list-style: none; margin: 0; padding: 0; }
+.auth-points li { border-top: 1px solid var(--line); padding: 0.65rem 0; }
+.auth-points li:last-child { border-bottom: 1px solid var(--line); }
+.auth-preview { border-radius: var(--radius); display: flex; flex-direction: column; gap: 1rem; margin: 2rem 0 0; padding: 1.25rem; }
+.auth-preview .bubble { font-size: 0.95rem; }
+.auth-preview .reply-body { font-size: 0.95rem; line-height: 1.6; }
+.auth-preview .sources { margin-top: 0.6rem; }
+.segmented.auth-switch { display: flex; margin: 0; }
+.auth-switch .segment { flex: 1 1 0; max-width: none; }
+.auth-title { font: 600 1.65rem/1.15 var(--display); letter-spacing: -0.02em; margin: 0 0 0.3rem; }
+.field { display: flex; flex-direction: column; gap: 0.35rem; }
+.field label { font-size: 0.875rem; font-weight: 500; }
+.hint { color: var(--muted); font-size: 0.8rem; line-height: 1.45; }
+.password { position: relative; }
+.password input { padding-right: 3rem; }
+.password .icon-button { position: absolute; right: 0.4rem; top: 0.375rem; }
+.field-link { align-self: flex-end; color: var(--muted); font-size: 0.85rem; }
+.field-link:hover { color: var(--text); }
+.auth-back { align-self: center; }
 .auth-footer { align-items: center; display: flex; justify-content: space-between; margin: 1rem 0; }
+@media (max-width: 880px) {
+  .auth {
+    gap: 1.75rem;
+    grid-template-areas: "brand" "panel" "about";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    max-width: 32rem;
+    min-height: 0;
+    padding: 2rem 1rem;
+  }
+  .auth .headline.display { font-size: 2.75rem; }
+  .auth-brand .headline { margin-bottom: 0.6rem; }
+  .auth-brand .tagline { font-size: 1.2rem; }
+}
 .prose p { margin-bottom: 0.75rem; }
 .prose > :last-child { margin-bottom: 0; }
 
