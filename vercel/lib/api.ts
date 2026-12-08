@@ -14,6 +14,7 @@ export type Me = {
   plan: { label: string; messages_per_day: number; tool_calls: number };
   models: { id: string; label: string }[];
   more_models: boolean;
+  plans: PlanSummary[];
 };
 
 /** Older chats stored sources as plain text, newer ones as objects with an optional link. */
@@ -99,6 +100,15 @@ export async function uploadDocuments(files: File[]): Promise<{ documents: strin
   if (!response.ok) throw await failure(response);
   return response.json();
 }
+
+export type PlanSummary = {
+  label: string;
+  messages: number;
+  research: number;
+  uploads: number;
+  tool_calls: number;
+  models: string[];
+};
 
 export type Allowance = { left: number; of: number };
 export type Usage = { messages: Allowance; research: Allowance; uploads: Allowance; busy: boolean };

@@ -48,7 +48,7 @@ import { chatMarkdown, plainText, saveFile } from "@/lib/text";
 import { CREDIT } from "./Privacy";
 import Reply, { CopyButton, SpeakButton } from "./Reply";
 import SearchDialog from "./SearchDialog";
-import Settings from "./Settings";
+import Settings, { Tab } from "./Settings";
 import ShareDialog from "./ShareDialog";
 
 type Suggestion = { icon: ReactNode; title: string; prompt: string };
@@ -124,7 +124,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const [model, setModel] = useState(me.models[0]?.id ?? "");
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState<Tab | null>(null);
   const [uploading, setUploading] = useState(false);
   const [temporary, setTemporary] = useState(false);
   const [research, setResearch] = useState(false);
@@ -634,13 +634,18 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
           ))}
         </nav>
 
-        <button className="account" onClick={() => { setSettingsOpen(true); setMenuOpen(false); }} aria-label="Open settings">
+        <button className="account" onClick={() => { setSettingsOpen("setup"); setMenuOpen(false); }} aria-label="Open settings">
           <span className="avatar" aria-hidden="true">{me.username.slice(0, 1).toUpperCase()}</span>
           <span className="account-text">
             <span className="account-name">{me.username}</span>
             <span className="account-plan">{me.plan.label} plan</span>
           </span>
         </button>
+        {me.plan.label === "Free" && (
+          <button className="upgrade small" onClick={() => { setSettingsOpen("plan"); setMenuOpen(false); }}>
+            Upgrade to Paid
+          </button>
+        )}
         <p className="small muted credit">{CREDIT}</p>
       </aside>
 
@@ -881,7 +886,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
             <form className="composer" onSubmit={submit}>
               <div className="context" role="group" aria-label="What replies can use">
                 {mode === "assistant" && (
-                  <button type="button" className={me.documents.length ? "chip on" : "chip"} onClick={() => setSettingsOpen(true)} title={me.documents.join(", ") || "Add documents"}>
+                  <button type="button" className={me.documents.length ? "chip on" : "chip"} onClick={() => setSettingsOpen("setup")} title={me.documents.join(", ") || "Add documents"}>
                     {me.documents.length ? `${me.documents.length} document${me.documents.length > 1 ? "s" : ""}` : "No documents"}
                   </button>
                 )}
@@ -983,11 +988,12 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
 
       {settingsOpen && (
         <Settings
+          start={settingsOpen}
           me={me}
           model={model}
           onChanged={onChanged}
           onSignedOut={onSignedOut}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => setSettingsOpen(null)}
         />
       )}
       {quote && (

@@ -192,6 +192,7 @@ def me(user=Depends(current_user)):
         },
         "models": [{"id": model, "label": store.MODELS[model]} for model in plan["models"]],
         "more_models": len(plan["models"]) < len(store.MODELS),
+        "plans": store.plan_summaries(),
     }
 
 
