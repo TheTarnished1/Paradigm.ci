@@ -11,8 +11,8 @@
   --glass: rgb(250 246 236 / 58%);
   --glass-strong: rgb(250 246 236 / 82%);
   --glass-edge: rgb(255 255 255 / 65%);
-  --glow-1: rgb(201 42 16 / 15%);
-  --glow-2: rgb(214 158 46 / 20%);
+  --glow-1: rgb(201 42 16 / 26%);
+  --glow-2: rgb(214 158 46 / 34%);
   --shadow: 0 10px 30px rgb(60 40 20 / 10%);
   --shadow-soft: 0 1px 2px rgb(60 40 20 / 8%);
   --error: #A3200A;
@@ -36,8 +36,8 @@
     --glass: rgb(38 34 29 / 55%);
     --glass-strong: rgb(38 34 29 / 88%);
     --glass-edge: rgb(255 255 255 / 9%);
-    --glow-1: rgb(255 107 74 / 13%);
-    --glow-2: rgb(214 158 46 / 9%);
+    --glow-1: rgb(255 107 74 / 22%);
+    --glow-2: rgb(214 158 46 / 16%);
     --shadow: 0 10px 30px rgb(0 0 0 / 40%);
     --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%);
     --error: #FF9A85;
@@ -48,15 +48,34 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  background:
-    radial-gradient(55vmax 55vmax at 92% -8%, var(--glow-1), transparent 62%),
-    radial-gradient(50vmax 50vmax at -6% 104%, var(--glow-2), transparent 62%),
-    var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
   color: var(--text);
   font: 400 1rem/1.6 var(--body);
   -webkit-font-smoothing: antialiased;
 }
+/* Two soft glows that drift slowly behind everything. Moving them with transform keeps it light on the device. */
+body::before, body::after {
+  animation: drift-1 13s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, var(--glow-1), transparent);
+  content: "";
+  height: 110vmax;
+  pointer-events: none;
+  position: fixed;
+  right: -45vmax;
+  top: -60vmax;
+  width: 110vmax;
+  z-index: -1;
+}
+body::after {
+  animation: drift-2 17s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, var(--glow-2), transparent);
+  bottom: -55vmax;
+  left: -55vmax;
+  right: auto;
+  top: auto;
+}
+@keyframes drift-1 { 50% { transform: translate(-35vw, 22vh) scale(1.2); } to { transform: translate(-12vw, 45vh) scale(0.9); } }
+@keyframes drift-2 { 50% { transform: translate(30vw, -26vh) scale(0.9); } to { transform: translate(48vw, -8vh) scale(1.2); } }
 button, input, textarea, select { color: inherit; font: inherit; }
 button { background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; opacity: 0.5; }
