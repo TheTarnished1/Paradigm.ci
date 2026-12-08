@@ -255,6 +255,11 @@ def upload_documents(files: list[UploadFile] = File(), user=Depends(current_user
     return {"documents": names}
 
 
+@app.get("/api/search")
+def search(q: str, user=Depends(current_user)):
+    return store.search_messages(user[0], q)
+
+
 @app.get("/api/conversations")
 def conversations(mode: str, user=Depends(current_user)):
     return store.list_conversations(user[0], mode)

@@ -44,6 +44,7 @@ import {
 import { api, ApiError, ChatRequest, ChatSummary, Me, Message, Mode, sendChat, uploadDocuments, Usage } from "@/lib/api";
 import { CREDIT } from "./Privacy";
 import Reply, { CopyButton, SpeakButton } from "./Reply";
+import SearchDialog from "./SearchDialog";
 import Settings from "./Settings";
 import ShareDialog from "./ShareDialog";
 
@@ -127,6 +128,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const [memory, setMemory] = useState(true);
   const [documentsOnly, setDocumentsOnly] = useState(false);
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [searching, setSearching] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [sharing, setSharing] = useState<ChatSummary | null>(null);
@@ -167,6 +169,17 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   useEffect(() => {
     if (!sending && !uploading) api<Usage>("usage").then(setUsage).catch(() => {});
   }, [sending, uploading]);
+
+  useEffect(() => {
+    const open = (event: globalThis.KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      // Not on top of another dialog
+      if (!document.querySelector("dialog[open]")) setSearching(true);
+    };
+    window.addEventListener("keydown", open);
+    return () => window.removeEventListener("keydown", open);
+  }, []);
 
   useEffect(() => {
     chatIdRef.current = chatId;
@@ -504,6 +517,10 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
             />
           </label>
         )}
+
+        <button className="search-all small muted" onClick={() => { setSearching(true); setMenuOpen(false); }} disabled={sending}>
+          Search inside messages <kbd>Ctrl K</kbd>
+        </button>
 
         <nav className="recent" aria-label="Recent chats">
           {!mode && <p className="small muted empty-hint">Pick Assistant or General chat to see your chats.</p>}
@@ -925,6 +942,18 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
           onChanged={onChanged}
           onSignedOut={onSignedOut}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {searching && (
+        <SearchDialog
+          onClose={() => setSearching(false)}
+          onOpen={(result) => {
+            setSearching(false);
+            // Switching chats waits for a reply in progress, as the sidebar does
+            if (sending) return;
+            if (result.mode !== mode) chooseMode(result.mode);
+            openChat(result.id);
+          }}
         />
       )}
       {sharing && <ShareDialog chatId={sharing.id} title={sharing.title} onClose={() => setSharing(null)} />}
