@@ -219,10 +219,10 @@ def pdf_chunks(name, data):
 def upload_documents(files: list[UploadFile] = File(), user=Depends(current_user)):
     if len(files) > MAX_PDFS:
         raise HTTPException(status_code=400, detail=f"Upload {MAX_PDFS} PDFs or fewer.")
-    blocked = store.limit_message("upload", user[0])
+    blocked = store.limit_message("upload", user[0]) or store.limit_message("upload_try", user[0])
     if blocked:
         raise too_many(blocked)
-    store.record_usage("upload", user[0])
+    store.record_usage("upload_try", user[0])
 
     names, chunks, total = [], [], 0
     for file in files:
@@ -239,7 +239,10 @@ def upload_documents(files: list[UploadFile] = File(), user=Depends(current_user
         names.append(name)
     if not chunks:
         raise HTTPException(status_code=400, detail="Couldn't find readable text in those PDFs. Scanned pages won't work yet.")
+    if len(chunks) > store.MAX_CHUNKS_PER_USER:
+        raise HTTPException(status_code=413, detail="Those documents are too long. Upload fewer or shorter PDFs.")
     store.replace_documents(user[0], names, chunks)
+    store.record_usage("upload", user[0])
     return {"documents": names}
 
 

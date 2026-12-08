@@ -129,6 +129,10 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const [canListen, setCanListen] = useState(false);
   const [listening, setListening] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  // The chat still loading, and the mode on screen, so a slow answer for something else is ignored
+  const openingRef = useRef<object | null>(null);
+  const chatIdRef = useRef<string | null>(null);
+  const modeRef = useRef<Mode | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -145,11 +149,21 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   );
 
   const loadChats = useCallback(
-    (current: Mode) => api<ChatSummary[]>(`conversations?mode=${current}`).then(setChats).catch(fail),
+    (current: Mode) =>
+      api<ChatSummary[]>(`conversations?mode=${current}`)
+        .then((list) => {
+          if (modeRef.current === current) setChats(list);
+        })
+        .catch(fail),
     [fail],
   );
 
   useEffect(() => {
+    chatIdRef.current = chatId;
+  }, [chatId]);
+
+  useEffect(() => {
+    modeRef.current = mode;
     if (mode) loadChats(mode);
   }, [mode, loadChats]);
 
@@ -177,6 +191,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   }, [chats, filter]);
 
   function reset() {
+    openingRef.current = null;
     setChatId(null);
     setMessages([]);
     setNotice("");
@@ -205,10 +220,15 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     reset();
     setTemporary(false);
     setChatId(id);
+    const request = {};
+    openingRef.current = request;
     try {
-      setMessages(await api<Message[]>(`conversations/${id}`));
+      const loaded = await api<Message[]>(`conversations/${id}`);
+      if (openingRef.current === request) setMessages(loaded);
     } catch (error) {
-      fail(error);
+      if (openingRef.current === request) fail(error);
+    } finally {
+      if (openingRef.current === request) openingRef.current = null;
     }
   }
 
@@ -217,7 +237,11 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     try {
       await api(`conversations/${id}`, "DELETE");
       setChats((list) => list.filter((chat) => chat.id !== id));
-      if (id === chatId) newChat();
+      // The chat on screen may have changed while this was in progress
+      if (id === chatIdRef.current) {
+        abortRef.current?.abort();
+        reset();
+      }
     } catch (error) {
       fail(error);
     }
@@ -293,7 +317,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   /** Sends a message. With `from`, everything from that message on is replaced, for editing and regenerating. */
   async function send(text: string, from?: number, regenerate = false) {
     const message = text.trim();
-    if (!message || sending || !mode) return;
+    if (!message || sending || !mode || openingRef.current) return;
     recognitionRef.current?.stop();
     const original = messages;
     const before = from === undefined ? messages : messages.slice(0, from);
@@ -310,7 +334,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
       { role: "assistant", content: "", sources: [], error: false },
     ]);
     const updateReply = (change: (reply: Message) => Message) =>
-      setMessages((list) => [...list.slice(0, -1), change(list[list.length - 1])]);
+      setMessages((list) => (list.length ? [...list.slice(0, -1), change(list[list.length - 1])] : list));
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -327,6 +351,9 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     } else if (from !== undefined && chatId) {
       body.keep = from;
     }
+
+    // Once the server accepts the request, it has saved the message
+    let started = false;
 
     try {
       await sendChat(
@@ -351,6 +378,9 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
           }
         },
         controller.signal,
+        () => {
+          started = true;
+        },
       );
       if (controller.signal.aborted) {
         // The server saves what was written so far, or notes that it stopped
@@ -358,9 +388,15 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
       }
       if (!temporary) loadChats(mode);
     } catch (error) {
-      // Nothing was saved, so put things back to try again
-      setMessages(original);
-      if (from === undefined) setDraft(message);
+      if (!started) {
+        // Nothing was saved, so put things back to try again
+        setMessages(original);
+        if (from === undefined) setDraft(message);
+      } else {
+        // Keep what arrived. The server may still be saving it, so don't reload over it.
+        updateReply((reply) => (reply.content ? reply : { ...reply, content: "The reply was cut off.", error: true }));
+        if (!temporary) loadChats(mode);
+      }
       fail(error);
     } finally {
       abortRef.current = null;
@@ -506,7 +542,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                         <button onClick={() => { setRowMenu(null); setSharing(chat); }}>
                           <Share2 size={15} aria-hidden="true" /> Share
                         </button>
-                        <button className="danger-text" onClick={() => removeChat(chat.id)}>
+                        <button className="danger-text" onClick={() => removeChat(chat.id)} disabled={sending && chat.id === chatId}>
                           <Trash2 size={15} aria-hidden="true" /> Delete
                         </button>
                       </div>

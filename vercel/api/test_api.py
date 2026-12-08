@@ -282,6 +282,30 @@ assert store.search_documents(1, "!!!") == ("", []), "punctuation alone is safe"
 with patch.dict(store.LIMITS, {"upload": [(True, 0, store.DAY, "Upload limit")]}):
     assert upload(joan, ("policy.pdf", pdf_with("x"))).status_code == 429
 
+
+def used(kind):
+    with store.engine().connect() as db:
+        return db.execute(select(func.count()).select_from(store.usage).where(store.usage.c.kind == kind)).scalar()
+
+
+reader = sign_up("overview")
+before = used("upload"), used("upload_try")
+assert upload(reader, ("bad.pdf", b"not a pdf")).status_code == 400
+assert (used("upload"), used("upload_try")) == (before[0], before[1] + 1), "a failed upload isn't a used upload"
+assert upload(reader, ("a.pdf", pdf_with("Apples ripen in autumn")), ("b.pdf", pdf_with("Boats float"))).status_code == 200
+with patch.object(store, "MAX_CHUNKS_PER_USER", 1):
+    long = upload(reader, ("c.pdf", pdf_with("one")), ("d.pdf", pdf_with("two")))
+    assert long.status_code == 413 and "too long" in long.json()["detail"], "nothing is cut off silently"
+assert reader.get("/api/me").json()["documents"] == ["a.pdf", "b.pdf"]
+_, groq = send(reader, "Summarize my documents.", mode="assistant")
+prompt = groq.calls[0]["messages"][0]["content"]
+assert "Apples ripen" in prompt and "Boats float" in prompt, "a summary request sees every document"
+assert store.search_documents(1, "What is this?") == ("", []), "vague questions aren't summary requests"
+with store.engine().connect() as db:
+    reader_id = db.execute(select(store.users.c.id).where(store.users.c.username == "overview")).scalar_one()
+assert "Boats float" in store.search_documents(reader_id, "What's in my documents?")[0]
+assert store.search_documents(reader_id, "What is this?") == ("", [])
+
 # --- Tool calling ---
 web_hits = [
     {"title": "Result [title]", "href": "https://example.com/page", "body": "A useful fact"},
