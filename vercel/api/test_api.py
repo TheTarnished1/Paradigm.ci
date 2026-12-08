@@ -369,6 +369,23 @@ assert "10" in store.limit_message("research", rich_id, plan="paid")
 plans = rich.get("/api/me").json()["plans"]
 assert [(p["label"], p["messages"], p["research"], p["uploads"]) for p in plans] == [("Free", 30, 5, 5), ("Paid", 100, 10, 15)], plans
 
+# --- OpenRouter models ---
+os.environ.pop("OPENROUTER_API_KEY", None)
+extra = "openrouter:anthropic/claude-sonnet-5.5"
+store.set_plan("rich", "paid")
+assert extra not in [m["id"] for m in rich.get("/api/me").json()["models"]], "hidden without a key"
+assert send(rich, "hi", model=extra)[0].status_code == 403
+os.environ["OPENROUTER_API_KEY"] = "test-key-not-real"
+assert extra in [m["id"] for m in rich.get("/api/me").json()["models"]]
+fake = FakeGroq([word_chunk("From OpenRouter")])
+with patch.object(_chat, "openrouter", lambda: fake):
+    response, groq = send(rich, "hi", model=extra)
+assert response.status_code == 200 and groq.calls == [], "Groq isn't asked"
+assert fake.calls[0]["model"] == "anthropic/claude-sonnet-5.5" and fake.calls[0]["max_tokens"] == 4000
+store.set_plan("rich", "free")
+assert send(rich, "hi", model=extra)[0].status_code == 403, "Free can't use them"
+os.environ.pop("OPENROUTER_API_KEY")
+
 # --- Tool calling ---
 web_hits = [
     {"title": "Result [title]", "href": "https://example.com/page", "body": "A useful fact"},

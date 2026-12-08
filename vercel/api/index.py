@@ -180,7 +180,8 @@ def recover(body: Recovery):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     identity, documents = store.load_setup(user[0])
-    plan = store.PLANS[store.get_plan(user[0])]
+    plan_name = store.get_plan(user[0])
+    plan, models = store.PLANS[plan_name], store.plan_models(plan_name)
     return {
         "username": user[1],
         "setup": identity or DEFAULT_IDENTITY,
@@ -190,8 +191,8 @@ def me(user=Depends(current_user)):
             "messages_per_day": plan["messages_per_day"],
             "tool_calls": plan["tool_calls"],
         },
-        "models": [{"id": model, "label": store.MODELS[model]} for model in plan["models"]],
-        "more_models": len(plan["models"]) < len(store.MODELS),
+        "models": [{"id": model, "label": store.MODELS[model]} for model in models],
+        "more_models": len(models) < len(store.plan_models("paid")),
         "plans": store.plan_summaries(),
     }
 
@@ -374,7 +375,7 @@ async def reply_stream(user_id, body, question, history, plan_name, model, conve
         search = (lambda query: store.search_documents(user_id, query)) if has_documents else None
         plan = store.PLANS[plan_name]
         turn = _chat.run_turn(
-            _chat.client(),
+            _chat.openrouter() if model.startswith(store.OPENROUTER) else _chat.client(),
             model,
             chat,
             plan["research_tool_calls" if body.research else "tool_calls"],
@@ -431,7 +432,7 @@ def chat(body: ChatRequest, user=Depends(current_user)):
     )
     if blocked:
         raise too_many(blocked)
-    allowed = store.PLANS[plan_name]["models"]
+    allowed = store.plan_models(plan_name)
     if body.model and body.model not in allowed:
         raise HTTPException(status_code=403, detail="That model isn't on your plan.")
     conversation_id = None if body.temporary else body.conversation_id
@@ -492,7 +493,8 @@ def status(user=Depends(current_user)):
         checks["Database"] = False
     try:
         available = {model.id for model in _chat.client().models.list().data}
-        allowed = store.PLANS[store.get_plan(user[0])]["models"]
+        # OpenRouter models aren't on this list, so only Groq's are checked
+        allowed = [m for m in store.plan_models(store.get_plan(user[0])) if not m.startswith(store.OPENROUTER)]
         checks["AI service"] = all(model in available for model in allowed)
     except Exception:
         checks["AI service"] = False

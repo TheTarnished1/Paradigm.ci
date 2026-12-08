@@ -85,6 +85,12 @@ def client():
     return Groq(api_key=os.environ["GROQ_API_KEY"], timeout=60)
 
 
+def openrouter():
+    from openai import OpenAI
+
+    return OpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"], timeout=60)
+
+
 def search_web(query):
     """Returns (text for the model, sources to show the user as {"label", "url"})."""
     results = DDGS(timeout=10).text(query[:200], max_results=WEB_RESULTS)
@@ -171,6 +177,10 @@ def run_turn(
         tools["remember"] = lambda args: ("Saved." if remember(args["fact"]) else "Not saved: it's a repeat or memory is full.", [])
     schemas = [WEB_TOOL] * web + [DOCUMENT_TOOL] * bool(search_documents) + [MEMORY_TOOL] * bool(remember)
 
+    # OpenRouter bills by the token, so its replies are capped
+    limit = {"max_tokens": 4000} if model.startswith("openrouter:") else {}
+    model = model.removeprefix("openrouter:")
+
     calls_used = 0
     sources = []
     while True:
@@ -182,7 +192,7 @@ def run_turn(
         text, tool_calls = "", {}
         try:
             for chunk in groq.chat.completions.create(
-                model=model, messages=chat, temperature=TEMPERATURE, stream=True, **options
+                model=model, messages=chat, temperature=TEMPERATURE, stream=True, **limit, **options
             ):
                 delta = chunk.choices[0].delta if chunk.choices else None
                 if delta is None:

@@ -54,6 +54,16 @@ MODELS = {
     "openai/gpt-oss-20b": "GPT-OSS 20B",
     "qwen/qwen3.8-27b": "Qwen 3.8",
 }
+# Extra Paid models through OpenRouter, which costs money per reply. They stay hidden until OPENROUTER_API_KEY is set.
+OPENROUTER = "openrouter:"
+OPENROUTER_MODELS = {
+    "openrouter:anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
+    "openrouter:anthropic/claude-haiku-5.5": "Claude Haiku 5.5",
+    "openrouter:openai/gpt-6.2-sol": "GPT-6.2 Sol",
+    "openrouter:google/gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "openrouter:deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+}
+MODELS.update(OPENROUTER_MODELS)
 DEFAULT_PLAN = "free"
 # ponytail: Paid is set by hand with `python _store.py set-plan <username> paid`, with no payments yet.
 # Everyone shares one Groq key, so Paid can't exceed the shared limits below until that key is on a
@@ -69,7 +79,7 @@ PLANS = {
     },
     "paid": {
         "label": "Paid",
-        "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+        "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", *OPENROUTER_MODELS],
         "messages_per_minute": 15,
         "messages_per_day": 100,
         "tool_calls": 10,
@@ -364,6 +374,12 @@ def _message_rules(plan):
     ]
 
 
+def plan_models(plan):
+    """The models this plan can use right now."""
+    ready = bool(os.environ.get("OPENROUTER_API_KEY"))
+    return [model for model in PLANS[plan]["models"] if ready or not model.startswith(OPENROUTER)]
+
+
 def plan_summaries():
     """What each plan includes, from the same numbers the limits use."""
     return [
@@ -373,9 +389,9 @@ def plan_summaries():
             "research": plan.get("per_day", {}).get("research", LIMITS["research"][0][1]),
             "uploads": plan.get("per_day", {}).get("upload", LIMITS["upload"][0][1]),
             "tool_calls": plan["tool_calls"],
-            "models": [MODELS[model] for model in plan["models"]],
+            "models": [MODELS[model] for model in plan_models(name)],
         }
-        for plan in PLANS.values()
+        for name, plan in PLANS.items()
     ]
 
 
