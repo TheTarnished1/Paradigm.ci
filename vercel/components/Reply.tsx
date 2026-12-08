@@ -1,10 +1,11 @@
 "use client";
 
-import { Check, Copy, FileText, Globe, Square, Volume2 } from "lucide-react";
+import { Check, Copy, FileText, Globe, Type, Square, Volume2 } from "lucide-react";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Message, Source } from "@/lib/api";
+import { bestVoice, pieces } from "@/lib/speech";
 
 // Some models add markers like 【web_search】 where they used a tool. The server removes them when it saves.
 const TOOL_MARKERS = /\s?【[^】]{0,40}】/g;
@@ -19,7 +20,7 @@ function sourceParts(source: Source) {
   return typeof source === "string" ? { label: source, url: "" } : { label: source.label, url: source.url ?? "" };
 }
 
-export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+export function CopyButton({ text, label = "Copy", plain = false }: { text: string; label?: string; plain?: boolean }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -30,7 +31,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   }
   return (
     <button className="icon-button small" onClick={copy} aria-label={copied ? "Copied" : label} title={copied ? "Copied" : label}>
-      {copied ? <Check size={16} /> : <Copy size={16} />}
+      {copied ? <Check size={16} /> : plain ? <Type size={16} /> : <Copy size={16} />}
     </button>
   );
 }
@@ -42,11 +43,15 @@ function spoken(text: string) {
     .replace(/[#*_`>|~]/g, "");
 }
 
-/** Reads a reply aloud with the browser's own voice, where the browser supports it. */
+/** Reads a reply aloud with the best voice the browser has, where it supports speech. */
 export function SpeakButton({ text }: { text: string }) {
   const [supported, setSupported] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  useEffect(() => setSupported("speechSynthesis" in window), []);
+  useEffect(() => {
+    setSupported("speechSynthesis" in window);
+    // Some browsers load their voices only after the first time they're asked
+    window.speechSynthesis?.getVoices();
+  }, []);
   // Set only while this button's own speech is playing, so it never cancels another reply's
   const own = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(() => () => { if (own.current) speechSynthesis.cancel(); }, []);
@@ -58,14 +63,28 @@ export function SpeakButton({ text }: { text: string }) {
       own.current = null;
       return setSpeaking(false);
     }
-    const utterance = new SpeechSynthesisUtterance(spoken(text));
-    utterance.onend = utterance.onerror = () => {
-      if (own.current !== utterance) return;
+    const voice = bestVoice(speechSynthesis.getVoices(), navigator.language);
+    const queue = pieces(spoken(text)).map((piece) => {
+      const utterance = new SpeechSynthesisUtterance(piece);
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      }
+      return utterance;
+    });
+    const last = queue[queue.length - 1];
+    if (!last) return;
+    const finish = () => {
+      if (own.current !== last) return;
       own.current = null;
       setSpeaking(false);
     };
-    own.current = utterance;
-    speechSynthesis.speak(utterance);
+    last.onend = finish;
+    queue.forEach((utterance) => {
+      utterance.onerror = finish;
+    });
+    own.current = last;
+    queue.forEach((utterance) => speechSynthesis.speak(utterance));
     setSpeaking(true);
   }
   const label = speaking ? "Stop reading" : "Read aloud";

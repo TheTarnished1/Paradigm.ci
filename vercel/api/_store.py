@@ -74,6 +74,8 @@ PLANS = {
         "messages_per_day": 100,
         "tool_calls": 10,
         "research_tool_calls": 15,
+        # Daily limits that are higher than the ones everyone gets
+        "per_day": {"research": 10, "upload": 15},
     },
 }
 
@@ -366,8 +368,8 @@ def usage_left(user_id, plan):
     """How much of today's allowance is left, for showing before anyone hits a limit."""
     limits = {
         "messages": ("message", PLANS[plan]["messages_per_day"]),
-        "research": ("research", LIMITS["research"][0][1]),
-        "uploads": ("upload", LIMITS["upload"][0][1]),
+        "research": ("research", PLANS[plan].get("per_day", {}).get("research", LIMITS["research"][0][1])),
+        "uploads": ("upload", PLANS[plan].get("per_day", {}).get("upload", LIMITS["upload"][0][1])),
     }
     shared = LIMITS["model_call"][1][1]  # everyone's model calls per day
     since = time.time() - DAY
@@ -384,7 +386,12 @@ def usage_left(user_id, plan):
 def limit_message(kind, user_id=None, plan=None):
     """Returns what to tell the user if this action is over a limit, otherwise None."""
     now = time.time()
-    rules = LIMITS.get(kind, []) + (_message_rules(plan) if plan else [])
+    rules = LIMITS.get(kind, [])
+    if plan and kind == "message":
+        rules = rules + _message_rules(plan)
+    higher = PLANS[plan].get("per_day", {}).get(kind) if plan else None
+    if higher:
+        rules = [(True, higher, DAY, f"You've reached today's limit of {higher}. Try again tomorrow.")]
     with engine().connect() as db:
         for per_user, most, window, message in rules:
             query = select(func.count()).select_from(usage).where(usage.c.kind == kind, usage.c.at > now - window)

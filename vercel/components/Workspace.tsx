@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileText,
   Globe,
   Lightbulb,
@@ -20,6 +21,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Quote,
   RotateCcw,
   Search,
   Share2,
@@ -42,6 +44,7 @@ import {
   useState,
 } from "react";
 import { api, ApiError, ChatRequest, ChatSummary, Me, Message, Mode, sendChat, uploadDocuments, Usage } from "@/lib/api";
+import { chatMarkdown, plainText, saveFile } from "@/lib/text";
 import { CREDIT } from "./Privacy";
 import Reply, { CopyButton, SpeakButton } from "./Reply";
 import SearchDialog from "./SearchDialog";
@@ -65,6 +68,7 @@ const SUGGESTIONS: Record<Mode, Suggestion[]> = {
 
 const DAY = 24 * 60 * 60 * 1000;
 const HISTORY_MESSAGES = 10;
+const followupsOn = () => localStorage.getItem("paradigm-followups") !== "off";
 
 function greeting(name: string) {
   const hour = new Date().getHours();
@@ -129,6 +133,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const [documentsOnly, setDocumentsOnly] = useState(false);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [searching, setSearching] = useState(false);
+  const [quote, setQuote] = useState<{ text: string; top: number; left: number } | null>(null);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [sharing, setSharing] = useState<ChatSummary | null>(null);
@@ -179,6 +184,24 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     };
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
+  }, []);
+
+  // Highlighting part of a reply offers to quote it
+  useEffect(() => {
+    const check = () => {
+      const selection = window.getSelection();
+      const text = selection?.toString().trim();
+      const inReply = (node: Node | null | undefined) => node?.parentElement?.closest(".reply .prose");
+      if (!selection || !text || !inReply(selection.anchorNode) || !inReply(selection.focusNode)) return setQuote(null);
+      const box = selection.getRangeAt(0).getBoundingClientRect();
+      setQuote({ text, top: Math.max(8, box.top - 40), left: Math.max(8, Math.min(box.left, window.innerWidth - 110)) });
+    };
+    document.addEventListener("selectionchange", check);
+    document.addEventListener("scroll", check, true);
+    return () => {
+      document.removeEventListener("selectionchange", check);
+      document.removeEventListener("scroll", check, true);
+    };
   }, []);
 
   useEffect(() => {
@@ -252,6 +275,24 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
       if (openingRef.current === request) fail(error);
     } finally {
       if (openingRef.current === request) openingRef.current = null;
+    }
+  }
+
+  function quoteSelection() {
+    if (!quote) return;
+    const quoted = quote.text.slice(0, 1000).replace(/^/gm, "> ");
+    setDraft((current) => `${quoted}\n\n${current}`.slice(0, 4000));
+    window.getSelection()?.removeAllRanges();
+    inputRef.current?.focus();
+  }
+
+  async function downloadChat(chat: ChatSummary) {
+    setRowMenu(null);
+    try {
+      const saved = await api<Message[]>(`conversations/${chat.id}`);
+      saveFile(chat.title, chatMarkdown(chat.title, saved, speaker));
+    } catch (error) {
+      fail(error);
     }
   }
 
@@ -365,6 +406,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     if (deepResearch && !(documentsOnly && mode === "assistant" && me.documents.length)) body.research = true;
     if (!web) body.web = false;
     if (!memory) body.memory = false;
+    if (!followupsOn()) body.followups = false;
     if (documentsOnly && mode === "assistant") body.documents_only = true;
     if (temporary) {
       body.temporary = true;
@@ -482,7 +524,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const read = messages.flatMap((message, index) => (message.error ? [] : [index]));
   const firstRead = read.length > HISTORY_MESSAGES ? read[read.length - HISTORY_MESSAGES] : -1;
   const last = messages[lastIndex];
-  const followups = !sending && last?.role === "assistant" ? (last.followups ?? []) : [];
+  const followups = !sending && last?.role === "assistant" && followupsOn() ? (last.followups ?? []) : [];
   const currentChat = chats.find((chat) => chat.id === chatId);
   const workspaceClass = ["workspace", sidebarHidden ? "sidebar-hidden" : "", temporary ? "temporary" : ""].join(" ");
 
@@ -576,6 +618,9 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                         </button>
                         <button onClick={() => { setRowMenu(null); setSharing(chat); }}>
                           <Share2 size={15} aria-hidden="true" /> Share
+                        </button>
+                        <button onClick={() => downloadChat(chat)}>
+                          <Download size={15} aria-hidden="true" /> Download
                         </button>
                         <button className="danger-text" onClick={() => removeChat(chat.id)} disabled={sending && chat.id === chatId}>
                           <Trash2 size={15} aria-hidden="true" /> Delete
@@ -793,6 +838,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                         </span>
                       )}
                       {!message.error && text && <CopyButton text={text} label="Copy reply" />}
+                      {!message.error && text && <CopyButton text={plainText(text)} label="Copy as plain text" plain />}
                       {!message.error && text && <SpeakButton text={text} />}
                       {index === lastIndex && (
                         <button
@@ -943,6 +989,17 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
           onSignedOut={onSignedOut}
           onClose={() => setSettingsOpen(false)}
         />
+      )}
+      {quote && (
+        <button
+          className="glass quote-button"
+          style={{ top: quote.top, left: quote.left }}
+          // Keeps the text selected while the button is pressed
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={quoteSelection}
+        >
+          <Quote size={14} aria-hidden="true" /> Quote
+        </button>
       )}
       {searching && (
         <SearchDialog

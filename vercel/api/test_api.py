@@ -345,6 +345,27 @@ assert finder.get("/api/search", params={"q": "a"}).json() == []
 assert bob.get("/api/search", params={"q": "sealed valve"}).json() == [], "only your own chats"
 assert browser().get("/api/search", params={"q": "valve"}).status_code == 401
 
+# --- Paid limits and follow-ups ---
+with store.engine().begin() as db:
+    db.execute(delete(store.usage))
+system, _ = request_for()
+assert "FOLLOWUPS:" in system
+system, _ = request_for(followups=False)
+assert "FOLLOWUPS:" not in system
+
+rich = sign_up("rich")
+with store.engine().connect() as db:
+    rich_id = db.execute(select(store.users.c.id).where(store.users.c.username == "rich")).scalar_one()
+for _ in range(5):
+    store.record_usage("research", rich_id)
+assert store.limit_message("research", rich_id, plan="free"), "free stops at 5 research runs"
+assert store.limit_message("research", rich_id, plan="paid") is None
+assert store.usage_left(rich_id, "paid")["research"] == {"left": 5, "of": 10}
+assert store.usage_left(rich_id, "paid")["uploads"]["of"] == 15
+for _ in range(5):
+    store.record_usage("research", rich_id)
+assert "10" in store.limit_message("research", rich_id, plan="paid")
+
 # --- Tool calling ---
 web_hits = [
     {"title": "Result [title]", "href": "https://example.com/page", "body": "A useful fact"},

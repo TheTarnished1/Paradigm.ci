@@ -204,6 +204,7 @@ function AccountTab({ me, onSignedOut }: Pick<Props, "me" | "onSignedOut">) {
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [followups, setFollowups] = useState(() => localStorage.getItem("paradigm-followups") !== "off");
 
   async function logOut() {
     try {
@@ -240,6 +241,17 @@ function AccountTab({ me, onSignedOut }: Pick<Props, "me" | "onSignedOut">) {
       <p>
         Logged in as <strong>{me.username}</strong>
       </p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={followups}
+          onChange={(event) => {
+            localStorage.setItem("paradigm-followups", event.target.checked ? "on" : "off");
+            setFollowups(event.target.checked);
+          }}
+        />
+        Suggest follow-up questions
+      </label>
       <button className="button wide" onClick={logOut}>
         Log out
       </button>

@@ -89,6 +89,7 @@ class ChatRequest(BaseModel):
     web: bool = True
     memory: bool = True
     documents_only: bool = False
+    followups: bool = True
     # Temporary chats save nothing, so the browser sends the earlier messages itself
     temporary: bool = False
     # Regenerating keeps the last reply as a version you can switch back to
@@ -228,7 +229,7 @@ def pdf_chunks(name, data):
 def upload_documents(files: list[UploadFile] = File(), user=Depends(current_user)):
     if len(files) > MAX_PDFS:
         raise HTTPException(status_code=400, detail=f"Upload {MAX_PDFS} PDFs or fewer.")
-    blocked = store.limit_message("upload", user[0]) or store.limit_message("upload_try", user[0])
+    blocked = store.limit_message("upload", user[0], plan=store.get_plan(user[0])) or store.limit_message("upload_try", user[0])
     if blocked:
         raise too_many(blocked)
     store.record_usage("upload_try", user[0])
@@ -362,7 +363,7 @@ async def reply_stream(user_id, body, question, history, plan_name, model, conve
         only = body.documents_only and has_documents
         web = body.web and not only
         prompt = _chat.system_prompt(
-            body.mode, identity or DEFAULT_IDENTITY, context, memories, body.research and web, web, only
+            body.mode, identity or DEFAULT_IDENTITY, context, memories, body.research and web, web, only, body.followups
         )
         chat = [
             {"role": "system", "content": prompt},
@@ -424,7 +425,7 @@ def chat(body: ChatRequest, user=Depends(current_user)):
     plan_name = store.get_plan(user[0])
     blocked = (
         store.limit_message("message", user[0], plan=plan_name)
-        or (body.research and store.limit_message("research", user[0]))
+        or (body.research and store.limit_message("research", user[0], plan=plan_name))
         or store.limit_message("model_call")
     )
     if blocked:

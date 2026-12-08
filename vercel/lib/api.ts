@@ -47,6 +47,7 @@ export type ChatRequest = {
   web?: boolean;
   memory?: boolean;
   documents_only?: boolean;
+  followups?: boolean;
   /** Writes a new version of the last reply, keeping the old one */
   regenerate?: boolean;
   temporary?: boolean;
