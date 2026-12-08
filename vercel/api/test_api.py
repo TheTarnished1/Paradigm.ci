@@ -366,6 +366,9 @@ for _ in range(5):
     store.record_usage("research", rich_id)
 assert "10" in store.limit_message("research", rich_id, plan="paid")
 
+plans = rich.get("/api/me").json()["plans"]
+assert [(p["label"], p["messages"], p["research"], p["uploads"]) for p in plans] == [("Free", 30, 5, 5), ("Paid", 100, 10, 15)], plans
+
 # --- Tool calling ---
 web_hits = [
     {"title": "Result [title]", "href": "https://example.com/page", "body": "A useful fact"},

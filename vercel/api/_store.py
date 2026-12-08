@@ -364,6 +364,21 @@ def _message_rules(plan):
     ]
 
 
+def plan_summaries():
+    """What each plan includes, from the same numbers the limits use."""
+    return [
+        {
+            "label": plan["label"],
+            "messages": plan["messages_per_day"],
+            "research": plan.get("per_day", {}).get("research", LIMITS["research"][0][1]),
+            "uploads": plan.get("per_day", {}).get("upload", LIMITS["upload"][0][1]),
+            "tool_calls": plan["tool_calls"],
+            "models": [MODELS[model] for model in plan["models"]],
+        }
+        for plan in PLANS.values()
+    ]
+
+
 def usage_left(user_id, plan):
     """How much of today's allowance is left, for showing before anyone hits a limit."""
     limits = {

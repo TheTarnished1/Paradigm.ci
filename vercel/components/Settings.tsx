@@ -4,12 +4,13 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, ApiError, Me, Memory, Setup, uploadDocuments } from "@/lib/api";
 import { CREDIT, PrivacyNotice } from "./Privacy";
 
-type Tab = "setup" | "memory" | "status" | "account" | "privacy";
+export type Tab = "plan" | "setup" | "memory" | "status" | "account" | "privacy";
 const TABS: [Tab, string][] = [
   ["setup", "Setup"],
   ["memory", "Memory"],
   ["status", "Status"],
   ["account", "Account"],
+  ["plan", "Plan"],
   ["privacy", "Privacy"],
 ];
 
@@ -294,8 +295,47 @@ function AccountTab({ me, onSignedOut }: Pick<Props, "me" | "onSignedOut">) {
   );
 }
 
-export default function Settings({ me, model, onChanged, onSignedOut, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>("setup");
+// Where "Upgrade" goes: a payment page or contact form. Set NEXT_PUBLIC_UPGRADE_URL in Vercel and redeploy.
+const UPGRADE_URL = process.env.NEXT_PUBLIC_UPGRADE_URL;
+
+function PlanTab({ me }: Pick<Props, "me">) {
+  return (
+    <div className="form">
+      <div className="plans">
+        {me.plans.map((plan) => (
+          <section key={plan.label} className={plan.label === me.plan.label ? "plan current" : "plan"}>
+            <h3>
+              {plan.label}
+              {plan.label === me.plan.label && <span className="small muted"> your plan</span>}
+            </h3>
+            <ul className="small">
+              <li>{plan.messages} messages a day</li>
+              <li>{plan.research} deep research runs a day</li>
+              <li>{plan.uploads} document uploads a day</li>
+              <li>Up to {plan.tool_calls} searches per reply</li>
+              <li>{plan.models.join(", ")}</li>
+            </ul>
+          </section>
+        ))}
+      </div>
+      <p className="small muted">Daily limits also depend on how busy Paradigm is for everyone.</p>
+      {me.plan.label === "Free" &&
+        (UPGRADE_URL ? (
+          <a className="button primary wide" href={UPGRADE_URL} target="_blank" rel="noopener noreferrer">
+            Upgrade to Paid
+          </a>
+        ) : (
+          <p role="status">
+            Upgrading online isn&apos;t available yet. Ask whoever runs this Paradigm to switch{" "}
+            <strong>{me.username}</strong> to Paid.
+          </p>
+        ))}
+    </div>
+  );
+}
+
+export default function Settings({ me, model, onChanged, onSignedOut, onClose, start = "setup" }: Props & { start?: Tab }) {
+  const [tab, setTab] = useState<Tab>(start);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -331,6 +371,7 @@ export default function Settings({ me, model, onChanged, onSignedOut, onClose }:
             </button>
           ))}
         </div>
+        {tab === "plan" && <PlanTab me={me} />}
         {tab === "setup" && <SetupTab me={me} onChanged={onChanged} />}
         {tab === "memory" && <MemoryTab />}
         {tab === "status" && <StatusTab me={me} model={model} />}
