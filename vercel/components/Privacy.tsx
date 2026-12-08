@@ -10,7 +10,8 @@ export function PrivacyNotice() {
       </p>
       <p>
         <strong>Who else handles your data:</strong> Groq receives your messages and document excerpts to write replies.
-        A web search service receives search terms when the assistant searches the web. Neon stores your data, and
+        If you pick one of the extra Paid
+        models, OpenRouter and that model&apos;s maker receive them instead of Groq. A web search service receives search terms when the assistant searches the web. Neon stores your data, and
         Vercel runs the app. Voice typing and read aloud use your browser&apos;s speech features, and some browsers send
         audio to their own speech service.
       </p>

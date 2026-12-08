@@ -5,3 +5,4 @@ psycopg[binary]
 SQLAlchemy
 pypdf
 ddgs
+openai>=1.0

@@ -45,6 +45,11 @@ They create test accounts, so the database must be empty and disposable. GitHub 
 
 4. Deploy, then test on the preview link before using a custom domain.
 
+## Extra models (OpenRouter)
+
+Set `OPENROUTER_API_KEY` in Vercel and redeploy to give Paid users Claude, GPT, Gemini and DeepSeek models.
+Each reply costs money, so set a credit limit on the key first.
+
 ## Plans
 
 Everyone starts on Free. To move someone to Paid:
