@@ -32,6 +32,7 @@ import {
 import {
   ChangeEvent,
   FormEvent,
+  Fragment,
   KeyboardEvent,
   ReactNode,
   useCallback,
@@ -40,7 +41,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, ApiError, ChatRequest, ChatSummary, Me, Message, Mode, sendChat, uploadDocuments } from "@/lib/api";
+import { api, ApiError, ChatRequest, ChatSummary, Me, Message, Mode, sendChat, uploadDocuments, Usage } from "@/lib/api";
 import { CREDIT } from "./Privacy";
 import Reply, { CopyButton, SpeakButton } from "./Reply";
 import Settings from "./Settings";
@@ -122,6 +123,10 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const [uploading, setUploading] = useState(false);
   const [temporary, setTemporary] = useState(false);
   const [research, setResearch] = useState(false);
+  const [web, setWeb] = useState(true);
+  const [memory, setMemory] = useState(true);
+  const [documentsOnly, setDocumentsOnly] = useState(false);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [sharing, setSharing] = useState<ChatSummary | null>(null);
@@ -157,6 +162,11 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
         .catch(fail),
     [fail],
   );
+
+  // Refreshed after each reply and upload, so the count is current
+  useEffect(() => {
+    if (!sending && !uploading) api<Usage>("usage").then(setUsage).catch(() => {});
+  }, [sending, uploading]);
 
   useEffect(() => {
     chatIdRef.current = chatId;
@@ -339,7 +349,10 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     abortRef.current = controller;
 
     const body: ChatRequest = { message, mode, conversation_id: temporary ? null : chatId, model: model || null };
-    if (deepResearch) body.research = true;
+    if (deepResearch && !(documentsOnly && mode === "assistant" && me.documents.length)) body.research = true;
+    if (!web) body.web = false;
+    if (!memory) body.memory = false;
+    if (documentsOnly && mode === "assistant") body.documents_only = true;
     if (temporary) {
       body.temporary = true;
       body.history = before
@@ -450,6 +463,11 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     suggestions[1] = { icon: <FileText size={18} />, title: "Sum up my documents", prompt: "Summarize my documents." };
   }
   const lastIndex = messages.length - 1;
+  const onlyDocuments = documentsOnly && mode === "assistant" && me.documents.length > 0;
+  const webOn = web && !onlyDocuments;
+  // The server sends only the latest messages, leaving out failed ones. Mark where its reading starts.
+  const read = messages.flatMap((message, index) => (message.error ? [] : [index]));
+  const firstRead = read.length > HISTORY_MESSAGES ? read[read.length - HISTORY_MESSAGES] : -1;
   const last = messages[lastIndex];
   const followups = !sending && last?.role === "assistant" ? (last.followups ?? []) : [];
   const currentChat = chats.find((chat) => chat.id === chatId);
@@ -673,6 +691,12 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                   </section>
                 )}
                 {messages.map((message, index) => {
+                  const forgotten = index === firstRead && (
+                    <p className="history-line small muted">
+                      Paradigm no longer reads the messages above this line. Start a new chat for a new topic.
+                    </p>
+                  );
+                  const turn = () => {
                   if (message.role === "user") {
                     return editing?.index === index ? (
                       <form
@@ -766,6 +790,13 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                     </>
                   );
                   return <Reply key={index} message={message} actions={finished ? actions : undefined} />;
+                  };
+                  return (
+                    <Fragment key={index}>
+                      {forgotten}
+                      {turn()}
+                    </Fragment>
+                  );
                 })}
                 {followups.length > 0 && (
                   <div className="followups" aria-label="Suggested follow-ups">
@@ -785,6 +816,31 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
               </div>
             </div>
             <form className="composer" onSubmit={submit}>
+              <div className="context" role="group" aria-label="What replies can use">
+                {mode === "assistant" && (
+                  <button type="button" className={me.documents.length ? "chip on" : "chip"} onClick={() => setSettingsOpen(true)} title={me.documents.join(", ") || "Add documents"}>
+                    {me.documents.length ? `${me.documents.length} document${me.documents.length > 1 ? "s" : ""}` : "No documents"}
+                  </button>
+                )}
+                {mode === "assistant" && me.documents.length > 0 && (
+                  <button type="button" className={onlyDocuments ? "chip on" : "chip"} aria-pressed={onlyDocuments} onClick={() => setDocumentsOnly(!documentsOnly)}>
+                    My documents only
+                  </button>
+                )}
+                <button type="button" className={webOn ? "chip on" : "chip"} aria-pressed={webOn} disabled={onlyDocuments} onClick={() => setWeb(!web)}>
+                  Web {webOn ? "on" : "off"}
+                </button>
+                <button type="button" className={memory && !temporary ? "chip on" : "chip"} aria-pressed={memory && !temporary} disabled={temporary} onClick={() => setMemory(!memory)}>
+                  Memory {memory && !temporary ? "on" : "off"}
+                </button>
+                {usage && (
+                  <span className="allowance small muted" role="status">
+                    {usage.busy ? "Busy day: shared limit is close. " : ""}
+                    {usage.messages.left} of {usage.messages.of} messages left today
+                    {research ? `, ${usage.research.left} research` : ""}
+                  </span>
+                )}
+              </div>
               <div className="glass composer-box">
                 {mode === "assistant" && (
                   <>
@@ -805,7 +861,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                   type="button"
                   className={research ? "research-toggle on" : "research-toggle"}
                   onClick={() => setResearch(!research)}
-                  disabled={sending}
+                  disabled={sending || !webOn}
                   aria-pressed={research}
                   aria-label="Deep research"
                   title="Deep research: more searches and a longer report with sources"

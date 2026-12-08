@@ -362,6 +362,25 @@ def _message_rules(plan):
     ]
 
 
+def usage_left(user_id, plan):
+    """How much of today's allowance is left, for showing before anyone hits a limit."""
+    limits = {
+        "messages": ("message", PLANS[plan]["messages_per_day"]),
+        "research": ("research", LIMITS["research"][0][1]),
+        "uploads": ("upload", LIMITS["upload"][0][1]),
+    }
+    shared = LIMITS["model_call"][1][1]  # everyone's model calls per day
+    since = time.time() - DAY
+    count = select(func.count()).select_from(usage).where(usage.c.at > since)
+    with engine().connect() as db:
+        left = {
+            name: {"left": max(0, most - db.execute(count.where(usage.c.kind == kind, usage.c.user_id == user_id)).scalar()), "of": most}
+            for name, (kind, most) in limits.items()
+        }
+        left["busy"] = shared - db.execute(count.where(usage.c.kind == "model_call")).scalar() <= shared // 5
+    return left
+
+
 def limit_message(kind, user_id=None, plan=None):
     """Returns what to tell the user if this action is over a limit, otherwise None."""
     now = time.time()

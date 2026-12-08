@@ -44,6 +44,9 @@ export type ChatRequest = {
   /** Editing or regenerating keeps this many saved messages and replaces the rest */
   keep?: number;
   research?: boolean;
+  web?: boolean;
+  memory?: boolean;
+  documents_only?: boolean;
   /** Writes a new version of the last reply, keeping the old one */
   regenerate?: boolean;
   temporary?: boolean;
@@ -95,6 +98,9 @@ export async function uploadDocuments(files: File[]): Promise<{ documents: strin
   if (!response.ok) throw await failure(response);
   return response.json();
 }
+
+export type Allowance = { left: number; of: number };
+export type Usage = { messages: Allowance; research: Allowance; uploads: Allowance; busy: boolean };
 
 /** Sends a message and calls onEvent for each piece of the reply as it arrives. */
 export async function sendChat(

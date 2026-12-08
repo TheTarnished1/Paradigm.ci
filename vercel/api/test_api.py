@@ -306,6 +306,33 @@ with store.engine().connect() as db:
 assert "Boats float" in store.search_documents(reader_id, "What's in my documents?")[0]
 assert store.search_documents(reader_id, "What is this?") == ("", [])
 
+# --- What a reply may use, and what's left today ---
+store.add_memory(reader_id, "Likes short answers")
+
+
+def request_for(**flags):
+    _, groq = send(reader, "Summarize my documents.", mode="assistant", **flags)
+    call = groq.calls[0]
+    return call["messages"][0]["content"], [tool["function"]["name"] for tool in call.get("tools", [])]
+
+
+system, tools = request_for()
+assert "web_search" in tools and "remember" in tools and "Likes short answers" in system
+system, tools = request_for(web=False)
+assert "web_search" not in tools and "Web search is off" in system
+system, tools = request_for(memory=False)
+assert "remember" not in tools and "Likes short answers" not in system
+system, tools = request_for(documents_only=True, research=True)
+assert "web_search" not in tools and "only from the user's documents" in system and "deep research" not in system
+
+before = reader.get("/api/usage").json()
+send(reader, "one more")
+after = reader.get("/api/usage").json()
+assert after["messages"]["left"] == before["messages"]["left"] - 1 and after["messages"]["of"] == 30, after
+assert after["busy"] is False and browser().get("/api/usage").status_code == 401
+with patch.dict(store.LIMITS, {"model_call": [(False, 20, store.MINUTE, "x"), (False, 1, store.DAY, "x")]}):
+    assert reader.get("/api/usage").json()["busy"] is True
+
 # --- Tool calling ---
 web_hits = [
     {"title": "Result [title]", "href": "https://example.com/page", "body": "A useful fact"},

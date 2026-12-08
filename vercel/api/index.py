@@ -85,6 +85,10 @@ class ChatRequest(BaseModel):
     # Editing or regenerating deletes every saved message after the first `keep`, then answers again
     keep: int | None = Field(default=None, ge=0, le=10000)
     research: bool = False
+    # What the reply may use. Documents only means no web search.
+    web: bool = True
+    memory: bool = True
+    documents_only: bool = False
     # Temporary chats save nothing, so the browser sends the earlier messages itself
     temporary: bool = False
     # Regenerating keeps the last reply as a version you can switch back to
@@ -188,6 +192,11 @@ def me(user=Depends(current_user)):
         "models": [{"id": model, "label": store.MODELS[model]} for model in plan["models"]],
         "more_models": len(plan["models"]) < len(store.MODELS),
     }
+
+
+@app.get("/api/usage")
+def usage_today(user=Depends(current_user)):
+    return store.usage_left(user[0], store.get_plan(user[0]))
 
 
 @app.post("/api/recovery-code")
@@ -342,9 +351,14 @@ async def reply_stream(user_id, body, question, history, plan_name, model, conve
         identity, documents = store.load_setup(user_id)
         has_documents = body.mode == "assistant" and bool(documents)
         context, found = store.search_documents(user_id, question) if has_documents else ("", [])
-        memories = [] if body.temporary else [memory["content"] for memory in store.list_memories(user_id)]
-        remember = None if body.temporary else lambda fact: store.add_memory(user_id, fact)
-        prompt = _chat.system_prompt(body.mode, identity or DEFAULT_IDENTITY, context, memories, body.research)
+        use_memory = body.memory and not body.temporary
+        memories = [memory["content"] for memory in store.list_memories(user_id)] if use_memory else []
+        remember = (lambda fact: store.add_memory(user_id, fact)) if use_memory else None
+        only = body.documents_only and has_documents
+        web = body.web and not only
+        prompt = _chat.system_prompt(
+            body.mode, identity or DEFAULT_IDENTITY, context, memories, body.research and web, web, only
+        )
         chat = [
             {"role": "system", "content": prompt},
             *({"role": past.role, "content": past.content} for past in history),
@@ -360,6 +374,7 @@ async def reply_stream(user_id, body, question, history, plan_name, model, conve
             search,
             remember,
             before_model_call=lambda: store.record_usage("model_call"),
+            web=web,
         )
         return turn, found
 
