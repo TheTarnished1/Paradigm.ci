@@ -416,7 +416,7 @@ async def reply_stream(user_id, body, question, history, plan_name, model, conve
         only = body.documents_only and has_documents
         web = body.web and not only
         prompt = _chat.system_prompt(
-            body.mode, identity or DEFAULT_IDENTITY, context, memories, body.research and web, web, only, body.followups
+            body.mode, identity or DEFAULT_IDENTITY, context, memories, body.research and web, web, only, body.followups, has_documents
         )
         chat = [
             {"role": "system", "content": prompt},
