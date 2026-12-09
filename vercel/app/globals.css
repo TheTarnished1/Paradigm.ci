@@ -588,6 +588,9 @@ label.check input { width: auto; }
 .projects { align-items: end; display: flex; gap: 0.3rem; }
 .projects label { display: flex; flex: 1; flex-direction: column; gap: 0.2rem; min-width: 0; }
 .projects select { width: 100%; }
+.passage { max-width: 40rem; padding: 1.25rem 1.5rem; }
+.passage p { margin: 0.5rem 0 1rem; max-height: 50vh; overflow: auto; white-space: pre-wrap; }
+button.source { cursor: pointer; }
 .docs { margin: 0; padding-left: 1.1rem; }
 .upgrade { color: var(--accent); font-weight: 600; padding: 0.2rem 0.6rem; text-align: left; }
 .plans { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }

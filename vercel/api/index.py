@@ -235,6 +235,14 @@ def delete_project(project_id: str, user=Depends(current_user)):
     return list_projects(user)
 
 
+@app.get("/api/documents/page")
+def document_page(name: str, page: int, user=Depends(current_user)):
+    text = store.document_page(user[0], name, page)
+    if text is None:
+        raise HTTPException(status_code=404, detail="That page isn't in this project's documents any more.")
+    return {"text": text}
+
+
 @app.delete("/api/documents")
 def remove_document(name: str, user=Depends(current_user)):
     return {"documents": store.remove_document(user[0], name)}
@@ -263,7 +271,7 @@ def pdf_chunks(name, data):
         text = " ".join((page.extract_text() or "").split())
         # NUL characters can't be stored in Postgres text
         text = text.replace("\x00", "")
-        for start in range(0, len(text), CHUNK_CHARS - 100):
+        for start in range(0, len(text), CHUNK_CHARS - store.CHUNK_OVERLAP):
             piece = text[start : start + CHUNK_CHARS]
             if piece.strip():
                 chunks.append((name, number, piece))

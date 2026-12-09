@@ -110,10 +110,14 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-function Sources({ sources }: { sources: Source[] }) {
+// Document sources are labelled "name.pdf (page 3)". Those can be opened to read the page.
+const PAGE_LABEL = /^(.+) \(page (\d+)\)$/;
+
+function Sources({ sources, onOpen }: { sources: Source[]; onOpen?: (label: string, document: string, page: number) => void }) {
   return (
     <div className="sources" aria-label="Sources">
       {sources.map(sourceParts).map(({ label, url }, index) => {
+        const cited = !url && onOpen ? PAGE_LABEL.exec(label) : null;
         const content = (
           <>
             <span className="source-icon" aria-hidden="true">
@@ -122,6 +126,12 @@ function Sources({ sources }: { sources: Source[] }) {
             <span className="source-label">{label}</span>
           </>
         );
+        if (cited)
+          return (
+            <button key={index} className="source" title="Read this page" onClick={() => onOpen!(label, cited[1], Number(cited[2]))}>
+              {content}
+            </button>
+          );
         return url ? (
           <a key={index} className="source" href={url} target="_blank" rel="noopener noreferrer">
             {content}
@@ -137,7 +147,15 @@ function Sources({ sources }: { sources: Source[] }) {
 }
 
 /** One assistant reply. `actions` receives the reply's visible text, for copy and read-aloud buttons. */
-export default function Reply({ message, actions }: { message: Message; actions?: (text: string) => ReactNode }) {
+export default function Reply({
+  message,
+  actions,
+  onOpenSource,
+}: {
+  message: Message;
+  actions?: (text: string) => ReactNode;
+  onOpenSource?: (label: string, document: string, page: number) => void;
+}) {
   const text = visibleText(message.content);
   return (
     <article className={message.error ? "reply failed" : "reply"}>
@@ -160,7 +178,7 @@ export default function Reply({ message, actions }: { message: Message; actions?
             {text}
           </ReactMarkdown>
         </div>
-        {message.sources.length > 0 && <Sources sources={message.sources} />}
+        {message.sources.length > 0 && <Sources sources={message.sources} onOpen={onOpenSource} />}
         {actions && <div className="reply-actions">{actions(text)}</div>}
       </div>
     </article>
