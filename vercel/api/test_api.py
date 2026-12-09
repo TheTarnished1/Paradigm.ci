@@ -336,6 +336,15 @@ with store.engine().connect() as db:
     left = db.execute(select(func.count()).select_from(store.doc_chunks).where(store.doc_chunks.c.source == "c.pdf")).scalar()
 assert left == 0, "deleting a project deletes its documents"
 
+# --- Opening a cited page ---
+words = " ".join(f"word{n}" for n in range(500))
+upload(builder, ("long.pdf", pdf_with(words)))
+page = builder.get("/api/documents/page", params={"name": "long.pdf", "page": 1})
+assert page.status_code == 200 and page.json()["text"].split() == words.split(), "overlapping pieces join back into the page"
+assert builder.get("/api/documents/page", params={"name": "long.pdf", "page": 2}).status_code == 404
+assert builder.get("/api/documents/page", params={"name": "nope.pdf", "page": 1}).status_code == 404
+assert sign_up("peeker").get("/api/documents/page", params={"name": "long.pdf", "page": 1}).status_code == 404, "not someone else's"
+
 # --- What a reply may use, and what's left today ---
 store.add_memory(reader_id, "Likes short answers")
 

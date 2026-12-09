@@ -41,6 +41,8 @@ MIN_PASSWORD_LENGTH = 8
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,30}")
 MAX_CHUNKS_PER_USER = 2000
 MAX_PROJECTS = 20
+# Each stored piece of a page repeats the last characters of the one before it
+CHUNK_OVERLAP = 100
 OVERVIEW_CHUNKS = 5
 # A request made only of these words, with at least one of the first set, is about the documents as a whole
 OVERVIEW_SUBJECTS = set("document documents file files overview pdf pdfs summarise summarize summary".split())
@@ -569,6 +571,17 @@ def add_documents(user_id, names, chunks):
         every = [name for name in old if name not in names] + names
         db.execute(update(projects).where(projects.c.id == project_id).values(doc_names=json.dumps(every)))
     return every
+
+
+def document_page(user_id, name, page):
+    """The text of one page of a document in the current project, or None if there isn't one."""
+    with engine().begin() as db:
+        pieces = db.execute(
+            select(doc_chunks.c.content)
+            .where(doc_chunks.c.project_id == _active_project(db, user_id), doc_chunks.c.source == name, doc_chunks.c.page == page)
+            .order_by(doc_chunks.c.id)
+        ).scalars().all()
+    return pieces[0] + "".join(piece[CHUNK_OVERLAP:] for piece in pieces[1:]) if pieces else None
 
 
 def remove_document(user_id, name):

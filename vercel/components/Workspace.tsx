@@ -147,6 +147,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
   const [documentsOnly, setDocumentsOnly] = useState(false);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [searching, setSearching] = useState(false);
+  const [passage, setPassage] = useState<{ label: string; text: string } | null>(null);
   const [quote, setQuote] = useState<{ text: string; top: number; left: number } | null>(null);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
@@ -273,6 +274,15 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
       onChanged(withProjects(me, await request));
       reset();
       loadChats("assistant");
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function openSource(label: string, document: string, page: number) {
+    try {
+      const { text } = await api<{ text: string }>(`documents/page?name=${encodeURIComponent(document)}&page=${page}`);
+      setPassage({ label, text });
     } catch (error) {
       fail(error);
     }
@@ -921,7 +931,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                       )}
                     </>
                   );
-                  return <Reply key={index} message={message} actions={finished ? actions : undefined} />;
+                  return <Reply key={index} message={message} actions={finished ? actions : undefined} onOpenSource={openSource} />;
                   };
                   return (
                     <Fragment key={index}>
@@ -1070,6 +1080,23 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
         >
           <Quote size={14} aria-hidden="true" /> Quote
         </button>
+      )}
+      {passage && (
+        <dialog
+          className="glass dialog passage"
+          aria-label={passage.label}
+          ref={(element) => {
+            if (element && !element.open) element.showModal();
+          }}
+          onClose={() => setPassage(null)}
+          onClick={(event) => event.target === event.currentTarget && event.currentTarget.close()}
+        >
+          <h2>{passage.label}</h2>
+          <p>{passage.text}</p>
+          <button className="button" onClick={(event) => event.currentTarget.closest("dialog")?.close()}>
+            Close
+          </button>
+        </dialog>
       )}
       {searching && (
         <SearchDialog
