@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, ApiError, Me, Memory, Setup, uploadDocuments } from "@/lib/api";
+import { api, ApiError, Me, Memory, Setup, uploadDocuments, withDocuments } from "@/lib/api";
 import { CREDIT, PrivacyNotice } from "./Privacy";
 
 export type Tab = "plan" | "setup" | "memory" | "status" | "account" | "privacy";
@@ -43,13 +43,22 @@ function SetupTab({ me, onChanged }: Pick<Props, "me" | "onChanged">) {
     try {
       const documents = files.length ? (await uploadDocuments(files)).documents : me.documents;
       await api("setup", "PUT", setup);
-      onChanged({ ...me, setup, documents });
+      onChanged({ ...withDocuments(me, documents), setup });
       setFiles([]);
       setSaved("Saved");
     } catch (failure) {
       setError(message(failure));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function removeDocument(documentName: string) {
+    try {
+      const { documents } = await api<{ documents: string[] }>(`documents?name=${encodeURIComponent(documentName)}`, "DELETE");
+      onChanged(withDocuments(me, documents));
+    } catch (failure) {
+      setError(message(failure));
     }
   }
 
@@ -80,10 +89,21 @@ function SetupTab({ me, onChanged }: Pick<Props, "me" | "onChanged">) {
           onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
         />
         <span className="small muted">
-          Up to 5 PDFs and 4 MB in total. New uploads replace your current documents.
-          {me.documents.length > 0 && ` Current: ${me.documents.join(", ")}.`}
+          Up to 5 PDFs and 4 MB at a time, added to the current project. A file with the same name replaces the old one.
         </span>
       </label>
+      {me.documents.length > 0 && (
+        <ul className="docs small">
+          {me.documents.map((documentName) => (
+            <li key={documentName}>
+              {documentName}{" "}
+              <button type="button" className="link" onClick={() => removeDocument(documentName)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}

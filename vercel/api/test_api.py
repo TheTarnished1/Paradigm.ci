@@ -306,6 +306,36 @@ with store.engine().connect() as db:
 assert "Boats float" in store.search_documents(reader_id, "What's in my documents?")[0]
 assert store.search_documents(reader_id, "What is this?") == ("", [])
 
+# --- Projects ---
+builder = sign_up("builder")
+listing = builder.get("/api/projects").json()
+first = listing["current"]
+assert [p["name"] for p in listing["projects"]] == ["My first project"] and listing["projects"][0]["id"] == first
+assert upload(builder, ("a.pdf", pdf_with("Torque is twelve newton metres"))).json()["documents"] == ["a.pdf"]
+assert upload(builder, ("b.pdf", pdf_with("Voltage is five volts"))).json()["documents"] == ["a.pdf", "b.pdf"], "uploads add"
+assert upload(builder, ("a.pdf", pdf_with("Torque is fourteen newton metres"))).json()["documents"] == ["b.pdf", "a.pdf"], "same name replaces"
+send(builder, "hello", mode="assistant")
+second = builder.post("/api/projects", json={"name": "  Drone   frame "}).json()
+assert second["current"] != first and [p["name"] for p in second["projects"]] == ["My first project", "Drone frame"]
+assert builder.get("/api/me").json()["documents"] == [], "a new project starts empty"
+assert builder.get("/api/conversations?mode=assistant").json() == [], "chats belong to a project"
+upload(builder, ("c.pdf", pdf_with("Propeller pitch is five inches")))
+_, groq = send(builder, "What is the torque?", mode="assistant")
+assert "newton" not in groq.calls[0]["messages"][0]["content"], "another project's documents stay out"
+_, groq = send(builder, "What is the propeller pitch?", mode="assistant")
+assert "five inches" in groq.calls[0]["messages"][0]["content"]
+assert builder.put("/api/projects/current", json={"id": first}).json()["current"] == first
+assert len(builder.get("/api/conversations?mode=assistant").json()) == 1
+assert builder.put("/api/projects/current", json={"id": "nope"}).status_code == 404
+assert sign_up("builder2").put("/api/projects/current", json={"id": first}).status_code == 404, "not someone else's"
+assert builder.delete("/api/documents", params={"name": "b.pdf"}).json()["documents"] == ["a.pdf"]
+assert builder.delete(f"/api/projects/{second['current']}").status_code == 200
+assert builder.get("/api/me").json()["project"] == first
+assert builder.delete(f"/api/projects/{first}").status_code == 400, "the only project stays"
+with store.engine().connect() as db:
+    left = db.execute(select(func.count()).select_from(store.doc_chunks).where(store.doc_chunks.c.source == "c.pdf")).scalar()
+assert left == 0, "deleting a project deletes its documents"
+
 # --- What a reply may use, and what's left today ---
 store.add_memory(reader_id, "Likes short answers")
 
@@ -659,7 +689,7 @@ assert kim.get("/api/me").status_code == 200, "a wrong password deletes nothing"
 assert kim.post("/api/delete-account", json={"password": PASSWORD}).status_code == 200
 assert browser().post("/api/login", json={"username": "kim", "password": PASSWORD}).status_code == 401
 with store.engine().connect() as db:
-    tables = (store.conversations, store.sessions, store.recovery_codes, store.plans, store.usage, store.doc_chunks)
+    tables = (store.conversations, store.sessions, store.recovery_codes, store.plans, store.usage, store.doc_chunks, store.projects)
     for table in (*tables, store.memories):
         left = db.execute(select(func.count()).select_from(table).where(table.c.user_id == kim_id)).scalar()
         assert left == 0, f"{table.name} kept data after deletion"
