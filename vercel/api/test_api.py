@@ -336,6 +336,19 @@ with store.engine().connect() as db:
     left = db.execute(select(func.count()).select_from(store.doc_chunks).where(store.doc_chunks.c.source == "c.pdf")).scalar()
 assert left == 0, "deleting a project deletes its documents"
 
+# --- Saying when something isn't in the documents ---
+_, groq = send(joan, "What is the wingspan?", mode="assistant")
+prompt = groq.calls[0]["messages"][0]["content"]
+assert "That isn't in your documents" in prompt and "No excerpt matched" in prompt, "uploaded documents, nothing matched"
+_, groq = send(joan, "What is your refund policy?", mode="assistant")
+prompt = groq.calls[0]["messages"][0]["content"]
+assert "That isn't in your documents" in prompt and "thirty days" in prompt and "No excerpt matched" not in prompt
+_, groq = send(sign_up("nodocs"), "What is the wingspan?", mode="assistant")
+prompt = groq.calls[0]["messages"][0]["content"]
+assert "isn't in your documents" not in prompt and "None provided." in prompt, "no documents, no rule"
+_, groq = send(joan, "What is the wingspan?", mode="general")
+assert "isn't in your documents" not in groq.calls[0]["messages"][0]["content"], "not in General chat"
+
 # --- Opening a cited page ---
 words = " ".join(f"word{n}" for n in range(500))
 upload(builder, ("long.pdf", pdf_with(words)))
