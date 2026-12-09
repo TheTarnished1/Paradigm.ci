@@ -43,7 +43,21 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, ApiError, ChatRequest, ChatSummary, Me, Message, Mode, sendChat, uploadDocuments, Usage } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  ChatRequest,
+  ChatSummary,
+  Me,
+  Message,
+  Mode,
+  ProjectList,
+  sendChat,
+  uploadDocuments,
+  Usage,
+  withDocuments,
+  withProjects,
+} from "@/lib/api";
 import { chatMarkdown, plainText, saveFile } from "@/lib/text";
 import { CREDIT } from "./Privacy";
 import Reply, { CopyButton, SpeakButton } from "./Reply";
@@ -253,6 +267,29 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     setFilter("");
   }
 
+  async function changeProject(request: Promise<ProjectList>) {
+    if (sending) return;
+    try {
+      onChanged(withProjects(me, await request));
+      reset();
+      loadChats("assistant");
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  function newProject() {
+    const projectName = window.prompt("Name the new project")?.trim();
+    if (projectName) changeProject(api<ProjectList>("projects", "POST", { name: projectName }));
+  }
+
+  function deleteProject() {
+    const current = me.projects.find((project) => project.id === me.project);
+    if (current && window.confirm(`Delete "${current.name}" with its documents and chats? This can't be undone.`)) {
+      changeProject(api<ProjectList>(`projects/${me.project}`, "DELETE"));
+    }
+  }
+
   function newChat(asTemporary = false) {
     if (sending) return;
     reset();
@@ -339,7 +376,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
     setNotice("");
     try {
       const { documents } = await uploadDocuments(files);
-      onChanged({ ...me, documents });
+      onChanged(withDocuments(me, documents));
       setNotice(`Added ${documents.join(", ")}. ${name} will answer from ${documents.length > 1 ? "them" : "it"}.`);
     } catch (error) {
       fail(error);
@@ -547,6 +584,33 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
         <button className="button primary wide new-chat" onClick={() => newChat()} disabled={sending}>
           <Plus size={18} aria-hidden="true" /> New chat
         </button>
+
+        {mode === "assistant" && (
+          <div className="projects">
+            <label className="small muted">
+              Project
+              <select
+                value={me.project}
+                disabled={sending}
+                onChange={(event) => changeProject(api<ProjectList>("projects/current", "PUT", { id: event.target.value }))}
+              >
+                {me.projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className="icon-button small" aria-label="New project" title="New project" onClick={newProject} disabled={sending}>
+              <Plus size={16} />
+            </button>
+            {me.projects.length > 1 && (
+              <button className="icon-button small" aria-label="Delete this project" title="Delete this project" onClick={deleteProject} disabled={sending}>
+                <Trash2 size={16} />
+              </button>
+            )}
+          </div>
+        )}
 
         {mode && (
           <label className="search">
@@ -919,7 +983,7 @@ export default function Workspace({ me, onChanged, onSignedOut }: Props) {
                       onClick={() => fileRef.current?.click()}
                       disabled={uploading || sending}
                       aria-label="Add PDFs for your assistant"
-                      title="Add PDFs. They replace your current documents."
+                      title="Add PDFs to this project"
                     >
                       <Paperclip size={18} />
                     </button>

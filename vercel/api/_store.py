@@ -27,6 +27,8 @@ from sqlalchemy import (
     insert,
     literal_column,
     select,
+    text,
+    true,
     update,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
@@ -38,6 +40,7 @@ SESSION_SECONDS = 30 * 24 * 60 * 60
 MIN_PASSWORD_LENGTH = 8
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,30}")
 MAX_CHUNKS_PER_USER = 2000
+MAX_PROJECTS = 20
 OVERVIEW_CHUNKS = 5
 # A request made only of these words, with at least one of the first set, is about the documents as a whole
 OVERVIEW_SUBJECTS = set("document documents file files overview pdf pdfs summarise summarize summary".split())
@@ -120,6 +123,18 @@ users = Table(
     Column("locked_until", Float, nullable=False, default=0),
     Column("identity", Text),
     Column("doc_names", Text, nullable=False, default="[]"),
+    # The project chats and documents currently belong to. doc_names is only the pre-projects copy.
+    Column("active_project", String(32)),
+)
+# A set of documents and the assistant chats about them. Deleting one deletes both.
+projects = Table(
+    "projects",
+    metadata,
+    Column("id", String(32), primary_key=True),
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(60), nullable=False),
+    Column("doc_names", Text, nullable=False, default="[]"),
+    Column("created", Float, nullable=False),
 )
 conversations = Table(
     "conversations",
@@ -129,6 +144,7 @@ conversations = Table(
     Column("mode", String(20), nullable=False),
     Column("title", Text, nullable=False),
     Column("updated", Float, nullable=False),
+    Column("project_id", String(32), ForeignKey("projects.id", ondelete="CASCADE")),
     Index("conversations_by_user", "user_id", "mode", "updated"),
 )
 messages = Table(
@@ -177,6 +193,7 @@ doc_chunks = Table(
     metadata,
     Column("id", Integer, primary_key=True),
     Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("project_id", String(32), ForeignKey("projects.id", ondelete="CASCADE")),
     Column("source", Text, nullable=False),
     Column("page", Integer, nullable=False),
     Column("content", Text, nullable=False),
@@ -234,8 +251,21 @@ def engine():
     )
 
 
+# Columns added after the first release. create_all only makes missing tables, so existing ones need these.
+MIGRATIONS = [
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_project VARCHAR(32)",
+    "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS project_id VARCHAR(32) REFERENCES projects(id) ON DELETE CASCADE",
+    "ALTER TABLE doc_chunks ADD COLUMN IF NOT EXISTS project_id VARCHAR(32) REFERENCES projects(id) ON DELETE CASCADE",
+    "CREATE INDEX IF NOT EXISTS doc_chunks_by_project ON doc_chunks (project_id)",
+    "CREATE INDEX IF NOT EXISTS conversations_by_project ON conversations (project_id)",
+]
+
+
 def init_db():
     metadata.create_all(engine())
+    with engine().begin() as db:
+        for statement in MIGRATIONS:
+            db.execute(text(statement))
 
 
 def _hash(password, salt):
@@ -442,11 +472,77 @@ def record_usage(kind, user_id=None):
         db.execute(delete(usage).where(usage.c.at < now - 2 * DAY))
 
 
+def _active_project(db, user_id):
+    """The id of the user's current project. Someone with none yet gets one holding what they had before projects."""
+    row = db.execute(select(users.c.active_project, users.c.doc_names).where(users.c.id == user_id)).one()
+    owned = db.execute(select(projects.c.id).where(projects.c.user_id == user_id).order_by(projects.c.created)).scalars().all()
+    if row[0] in owned:
+        return row[0]
+    if owned:
+        chosen = owned[0]
+    else:
+        # ponytail: two first requests at once could each make a project. Add a unique constraint if that ever shows up.
+        chosen = uuid.uuid4().hex
+        db.execute(insert(projects).values(id=chosen, user_id=user_id, name="My first project", doc_names=row[1], created=time.time()))
+        db.execute(update(doc_chunks).where(doc_chunks.c.user_id == user_id).values(project_id=chosen))
+        db.execute(
+            update(conversations)
+            .where(conversations.c.user_id == user_id, conversations.c.mode == "assistant")
+            .values(project_id=chosen)
+        )
+    db.execute(update(users).where(users.c.id == user_id).values(active_project=chosen))
+    return chosen
+
+
 def load_setup(user_id):
-    """Returns (identity or None if never saved, document names)."""
-    with engine().connect() as db:
-        row = db.execute(select(users.c.identity, users.c.doc_names).where(users.c.id == user_id)).mappings().one()
-    return (json.loads(row["identity"]) if row["identity"] else None), json.loads(row["doc_names"])
+    """Returns (identity or None if never saved, the current project's document names)."""
+    with engine().begin() as db:
+        identity = db.execute(select(users.c.identity).where(users.c.id == user_id)).scalar_one()
+        names = db.execute(select(projects.c.doc_names).where(projects.c.id == _active_project(db, user_id))).scalar_one()
+    return (json.loads(identity) if identity else None), json.loads(names)
+
+
+def list_projects(user_id):
+    """Returns (projects with their document names, id of the current one)."""
+    with engine().begin() as db:
+        current = _active_project(db, user_id)
+        rows = db.execute(
+            select(projects.c.id, projects.c.name, projects.c.doc_names).where(projects.c.user_id == user_id).order_by(projects.c.created)
+        ).all()
+    return [{"id": id, "name": name, "documents": json.loads(names)} for id, name, names in rows], current
+
+
+def create_project(user_id, name):
+    """Makes a project and switches to it. Returns its id, or None at the limit."""
+    with engine().begin() as db:
+        _active_project(db, user_id)
+        count = db.execute(select(func.count()).select_from(projects).where(projects.c.user_id == user_id)).scalar_one()
+        if count >= MAX_PROJECTS:
+            return None
+        project_id = uuid.uuid4().hex
+        db.execute(insert(projects).values(id=project_id, user_id=user_id, name=name, created=time.time()))
+        db.execute(update(users).where(users.c.id == user_id).values(active_project=project_id))
+    return project_id
+
+
+def switch_project(user_id, project_id):
+    with engine().begin() as db:
+        owned = db.execute(select(projects.c.id).where(projects.c.id == project_id, projects.c.user_id == user_id)).first()
+        if owned:
+            db.execute(update(users).where(users.c.id == user_id).values(active_project=project_id))
+    return bool(owned)
+
+
+def delete_project(user_id, project_id):
+    """Deletes a project with its documents and chats. The last project can't be deleted."""
+    with engine().begin() as db:
+        _active_project(db, user_id)
+        ids = db.execute(select(projects.c.id).where(projects.c.user_id == user_id)).scalars().all()
+        if project_id not in ids or len(ids) < 2:
+            return False
+        db.execute(delete(projects).where(projects.c.id == project_id))
+        db.execute(update(users).where(users.c.id == user_id, users.c.active_project == project_id).values(active_project=None))
+    return True
 
 
 def save_identity(user_id, identity):
@@ -454,15 +550,36 @@ def save_identity(user_id, identity):
         db.execute(update(users).where(users.c.id == user_id).values(identity=json.dumps(identity)))
 
 
-def replace_documents(user_id, names, chunks):
-    """Replaces the user's documents. chunks is a list of (source, page, text)."""
+def add_documents(user_id, names, chunks):
+    """Adds documents to the current project, replacing any with the same name. Returns the names now there, or None if full.
+
+    chunks is a list of (source, page, text).
+    """
     with engine().begin() as db:
-        db.execute(delete(doc_chunks).where(doc_chunks.c.user_id == user_id))
+        project_id = _active_project(db, user_id)
+        db.execute(delete(doc_chunks).where(doc_chunks.c.project_id == project_id, doc_chunks.c.source.in_(names)))
+        stored = db.execute(select(func.count()).select_from(doc_chunks).where(doc_chunks.c.project_id == project_id)).scalar_one()
+        if stored + len(chunks) > MAX_CHUNKS_PER_USER:
+            return None
         db.execute(
             insert(doc_chunks),
-            [{"user_id": user_id, "source": s, "page": p, "content": c} for s, p, c in chunks[:MAX_CHUNKS_PER_USER]],
+            [{"user_id": user_id, "project_id": project_id, "source": s, "page": p, "content": c} for s, p, c in chunks],
         )
-        db.execute(update(users).where(users.c.id == user_id).values(doc_names=json.dumps(names)))
+        old = json.loads(db.execute(select(projects.c.doc_names).where(projects.c.id == project_id)).scalar_one())
+        every = [name for name in old if name not in names] + names
+        db.execute(update(projects).where(projects.c.id == project_id).values(doc_names=json.dumps(every)))
+    return every
+
+
+def remove_document(user_id, name):
+    """Takes one document out of the current project. Returns the names left."""
+    with engine().begin() as db:
+        project_id = _active_project(db, user_id)
+        db.execute(delete(doc_chunks).where(doc_chunks.c.project_id == project_id, doc_chunks.c.source == name))
+        old = json.loads(db.execute(select(projects.c.doc_names).where(projects.c.id == project_id)).scalar_one())
+        left = [kept for kept in old if kept != name]
+        db.execute(update(projects).where(projects.c.id == project_id).values(doc_names=json.dumps(left)))
+    return left
 
 
 def search_documents(user_id, query, limit=3):
@@ -479,10 +596,11 @@ def search_documents(user_id, query, limit=3):
         return _document_openings(user_id)
     terms = " OR ".join(words)
     tsquery = func.websearch_to_tsquery(literal_column("'english'"), terms)
-    with engine().connect() as db:
+    with engine().begin() as db:
+        project_id = _active_project(db, user_id)
         rows = db.execute(
             select(doc_chunks.c.source, doc_chunks.c.page, doc_chunks.c.content)
-            .where(doc_chunks.c.user_id == user_id, doc_chunks.c.search.op("@@")(tsquery))
+            .where(doc_chunks.c.project_id == project_id, doc_chunks.c.search.op("@@")(tsquery))
             .order_by(func.ts_rank(doc_chunks.c.search, tsquery).desc())
             .limit(limit)
         ).all()
@@ -491,11 +609,13 @@ def search_documents(user_id, query, limit=3):
 
 def _document_openings(user_id):
     """The first chunks of every document, sharing OVERVIEW_CHUNKS between them."""
+    with engine().begin() as db:
+        project_id = _active_project(db, user_id)
     each = max(1, OVERVIEW_CHUNKS // max(1, len(load_setup(user_id)[1])))
     position = func.row_number().over(partition_by=doc_chunks.c.source, order_by=doc_chunks.c.id)
     ranked = (
         select(doc_chunks.c.id, doc_chunks.c.source, doc_chunks.c.page, doc_chunks.c.content, position.label("position"))
-        .where(doc_chunks.c.user_id == user_id)
+        .where(doc_chunks.c.project_id == project_id)
         .subquery()
     )
     with engine().connect() as db:
@@ -517,8 +637,12 @@ def _passages(rows):
 def create_conversation(user_id, mode, title):
     conversation_id = uuid.uuid4().hex
     with engine().begin() as db:
+        # Assistant chats belong to the current project. General chats belong to none.
+        project_id = _active_project(db, user_id) if mode == "assistant" else None
         db.execute(
-            insert(conversations).values(id=conversation_id, user_id=user_id, mode=mode, title=title, updated=time.time())
+            insert(conversations).values(
+                id=conversation_id, user_id=user_id, mode=mode, title=title, updated=time.time(), project_id=project_id
+            )
         )
     return conversation_id
 
@@ -526,11 +650,13 @@ def create_conversation(user_id, mode, title):
 def list_conversations(user_id, mode, limit=50):
     """Pinned chats come first, then the most recently used."""
     pinned = pins.c.conversation_id.isnot(None)
-    with engine().connect() as db:
+    with engine().begin() as db:
+        # Assistant chats are listed per project
+        in_project = conversations.c.project_id == _active_project(db, user_id) if mode == "assistant" else true()
         rows = db.execute(
             select(conversations.c.id, conversations.c.title, conversations.c.updated, pinned.label("pinned"))
             .select_from(conversations.outerjoin(pins, pins.c.conversation_id == conversations.c.id))
-            .where(conversations.c.user_id == user_id, conversations.c.mode == mode)
+            .where(conversations.c.user_id == user_id, conversations.c.mode == mode, in_project)
             .order_by(pinned.desc(), conversations.c.updated.desc())
             .limit(limit)
         ).mappings().all()

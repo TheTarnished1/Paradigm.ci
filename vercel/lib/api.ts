@@ -7,10 +7,16 @@ export type Setup = {
   core_directive: string;
 };
 
+export type Project = { id: string; name: string; documents: string[] };
+export type ProjectList = { projects: Project[]; current: string };
+
 export type Me = {
   username: string;
   setup: Setup;
+  /** The current project's documents */
   documents: string[];
+  projects: Project[];
+  project: string;
   plan: { label: string; messages_per_day: number; tool_calls: number };
   models: { id: string; label: string }[];
   more_models: boolean;
@@ -91,6 +97,15 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
   }
   if (!response.ok) throw await failure(response);
   return response.json();
+}
+
+/** Sets the current project's documents, keeping both copies of them in step. */
+export function withDocuments(me: Me, documents: string[]): Me {
+  return { ...me, documents, projects: me.projects.map((p) => (p.id === me.project ? { ...p, documents } : p)) };
+}
+
+export function withProjects(me: Me, { projects, current }: ProjectList): Me {
+  return { ...me, projects, project: current, documents: projects.find((p) => p.id === current)?.documents ?? [] };
 }
 
 export async function uploadDocuments(files: File[]): Promise<{ documents: string[] }> {

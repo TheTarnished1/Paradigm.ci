@@ -180,12 +180,15 @@ def recover(body: Recovery):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     identity, documents = store.load_setup(user[0])
+    projects, current = store.list_projects(user[0])
     plan_name = store.get_plan(user[0])
     plan, models = store.PLANS[plan_name], store.plan_models(plan_name)
     return {
         "username": user[1],
         "setup": identity or DEFAULT_IDENTITY,
         "documents": documents,
+        "projects": projects,
+        "project": current,
         "plan": {
             "label": plan["label"],
             "messages_per_day": plan["messages_per_day"],
@@ -195,6 +198,46 @@ def me(user=Depends(current_user)):
         "more_models": len(models) < len(store.plan_models("paid")),
         "plans": store.plan_summaries(),
     }
+
+
+class ProjectName(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class ProjectChoice(BaseModel):
+    id: str = Field(max_length=32)
+
+
+@app.get("/api/projects")
+def list_projects(user=Depends(current_user)):
+    projects, current = store.list_projects(user[0])
+    return {"projects": projects, "current": current}
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectName, user=Depends(current_user)):
+    if store.create_project(user[0], " ".join(body.name.split())) is None:
+        raise HTTPException(status_code=400, detail=f"You can have up to {store.MAX_PROJECTS} projects.")
+    return list_projects(user)
+
+
+@app.put("/api/projects/current")
+def switch_project(body: ProjectChoice, user=Depends(current_user)):
+    if not store.switch_project(user[0], body.id):
+        raise HTTPException(status_code=404, detail="That project doesn't exist.")
+    return list_projects(user)
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: str, user=Depends(current_user)):
+    if not store.delete_project(user[0], project_id):
+        raise HTTPException(status_code=400, detail="That project doesn't exist, or it's your only one.")
+    return list_projects(user)
+
+
+@app.delete("/api/documents")
+def remove_document(name: str, user=Depends(current_user)):
+    return {"documents": store.remove_document(user[0], name)}
 
 
 @app.get("/api/usage")
@@ -251,11 +294,11 @@ def upload_documents(files: list[UploadFile] = File(), user=Depends(current_user
         names.append(name)
     if not chunks:
         raise HTTPException(status_code=400, detail="Couldn't find readable text in those PDFs. Scanned pages won't work yet.")
-    if len(chunks) > store.MAX_CHUNKS_PER_USER:
-        raise HTTPException(status_code=413, detail="Those documents are too long. Upload fewer or shorter PDFs.")
-    store.replace_documents(user[0], names, chunks)
+    every = store.add_documents(user[0], names, chunks) if len(chunks) <= store.MAX_CHUNKS_PER_USER else None
+    if every is None:
+        raise HTTPException(status_code=413, detail="Those documents are too long for this project. Remove some or start a new project.")
     store.record_usage("upload", user[0])
-    return {"documents": names}
+    return {"documents": every}
 
 
 @app.get("/api/search")
